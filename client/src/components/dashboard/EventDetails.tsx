@@ -1,3 +1,5 @@
+import { useState } from 'react'
+
 import {
   CalendarDays,
   Clock,
@@ -9,9 +11,13 @@ import {
   Image as ImageIcon,
   CheckCircle2,
   XCircle,
+  UserPlus,
+  Search,
+  Trash2,
+  X,
 } from 'lucide-react'
 
-import type { EventData } from './CreateEvent'
+import type { EventData, InvitedGuest } from './CreateEvent'
 
 interface EventDetailsProps {
   event: EventData & {
@@ -22,6 +28,13 @@ interface EventDetailsProps {
   }
   onEdit: () => void
   onBack: () => void
+
+  // Users who can be invited
+  availableUsers?: InvitedGuest[]
+
+  // Parent component handles the actual data updates
+  onInviteAttendees?: (attendees: Attendee[]) => void
+  onRemoveAttendee?: (attendeeId: number) => void
 }
 
 export interface Attendee {
@@ -45,20 +58,87 @@ export interface Attendee {
 //   attendees?: Attendee[]
 // }
 
-export default function EventDetails({ event, onEdit, onBack }: EventDetailsProps) {
+export default function EventDetails({
+  event,
+  onEdit,
+  onBack,
+  availableUsers = [],
+  onInviteAttendees,
+  onRemoveAttendee,
+}: EventDetailsProps) {
+  const [isInviteModalOpen, setIsInviteModalOpen] = useState(false)
+  const [searchTerm, setSearchTerm] = useState('')
+  const [selectedUsers, setSelectedUsers] = useState<number[]>([])
+
+  const attendees = event.attendees ?? []
+
   const statusStyles: Record<string, string> = {
     Upcoming: 'bg-green-100 text-green-700',
     Ongoing: 'bg-blue-100 text-blue-700',
     Past: 'bg-slate-100 text-slate-600',
   }
 
-  const attendees = event.attendees ?? []
-
   const acceptedCount = attendees.filter((attendee) => attendee.status === 'Accepted').length
 
   const pendingCount = attendees.filter((attendee) => attendee.status === 'Pending').length
 
   const declinedCount = attendees.filter((attendee) => attendee.status === 'Declined').length
+
+  // Exclude users who have already been invited
+  const availableToInvite = availableUsers.filter(
+    (user) =>
+      !attendees.some(
+        (attendee) =>
+          attendee.id === user.id || attendee.email.toLowerCase() === user.email.toLowerCase(),
+      ),
+  )
+
+  // Search by first name, last name, or email
+  const filteredUsers = availableToInvite.filter((user) => {
+    const fullName = `${user.firstName} ${user.lastName}`.toLowerCase()
+    const search = searchTerm.toLowerCase()
+
+    return fullName.includes(search) || user.email.toLowerCase().includes(search)
+  })
+
+  // Select or deselect a user
+  const toggleUserSelection = (userId: number) => {
+    setSelectedUsers((previous) =>
+      previous.includes(userId) ? previous.filter((id) => id !== userId) : [...previous, userId],
+    )
+  }
+
+  // Invite selected users
+  const handleInvite = () => {
+    const newAttendees: Attendee[] = availableToInvite
+      .filter((user) => selectedUsers.includes(user.id))
+      .map((user) => ({
+        id: user.id,
+        firstName: user.firstName,
+        lastName: user.lastName,
+        email: user.email,
+        status: 'Pending',
+      }))
+
+    if (newAttendees.length > 0) {
+      onInviteAttendees?.(newAttendees)
+    }
+
+    setSelectedUsers([])
+    setSearchTerm('')
+    setIsInviteModalOpen(false)
+  }
+
+  // Remove an attendee
+  const handleRemoveAttendee = (attendee: Attendee) => {
+    const confirmed = window.confirm(
+      `Are you sure you want to remove ${attendee.firstName} ${attendee.lastName} from this event?`,
+    )
+
+    if (confirmed) {
+      onRemoveAttendee?.(attendee.id)
+    }
+  }
 
   //   const formattedDate = event.date
   //     ? new Date(`${event.date}T00:00:00`).toLocaleDateString('en-US', {
@@ -230,7 +310,7 @@ export default function EventDetails({ event, onEdit, onBack }: EventDetailsProp
         {/* Attendees */}
         <div className="border-t border-slate-100 p-6 sm:p-8">
           {/* Section Header */}
-          <div className="mb-6 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
             <div>
               <h2 className="text-lg font-bold text-slate-900">Attendees</h2>
               <p className="mt-1 text-sm text-slate-500">
@@ -238,9 +318,21 @@ export default function EventDetails({ event, onEdit, onBack }: EventDetailsProp
               </p>
             </div>
 
-            <div className="flex items-center gap-2 self-start rounded-full bg-indigo-50 px-3 py-2 text-sm font-semibold text-indigo-700">
-              <Users size={17} />
-              {attendees.length} Total
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-2 rounded-full bg-indigo-50 px-3 py-2 text-sm font-semibold text-indigo-700">
+                <Users size={17} />
+                {attendees.length} Total
+              </div>
+
+              {onInviteAttendees && (
+                <button
+                  onClick={() => setIsInviteModalOpen(true)}
+                  className="flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700"
+                >
+                  <UserPlus size={17} />
+                  Invite Members
+                </button>
+              )}
             </div>
           </div>
 
@@ -285,8 +377,8 @@ export default function EventDetails({ event, onEdit, onBack }: EventDetailsProp
                     </div>
                   </div>
 
-                  {/* RSVP Status */}
-                  <div className="shrink-0">
+                  {/* RSVP Status and Remove Button */}
+                  <div className="flex shrink-0 items-center gap-3">
                     {attendee.status === 'Accepted' && (
                       <span className="inline-flex items-center gap-1.5 rounded-full bg-green-100 px-3 py-1.5 text-xs font-semibold text-green-700">
                         <CheckCircle2 size={14} />
@@ -307,6 +399,16 @@ export default function EventDetails({ event, onEdit, onBack }: EventDetailsProp
                         Declined
                       </span>
                     )}
+
+                    {onRemoveAttendee && (
+                      <button
+                        onClick={() => handleRemoveAttendee(attendee)}
+                        title="Remove attendee"
+                        className="rounded-lg p-2 text-slate-400 transition hover:bg-red-50 hover:text-red-600"
+                      >
+                        <Trash2 size={17} />
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}
@@ -321,6 +423,135 @@ export default function EventDetails({ event, onEdit, onBack }: EventDetailsProp
             </div>
           )}
         </div>
+        {/* Invite Members Modal */}
+        {isInviteModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
+            <div className="w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl">
+              {/* Modal Header */}
+              <div className="flex items-center justify-between border-b border-slate-100 p-6">
+                <div>
+                  <h2 className="text-xl font-bold text-slate-900">Invite Members</h2>
+                  <p className="mt-1 text-sm text-slate-500">
+                    Select people to invite to {event.title}.
+                  </p>
+                </div>
+
+                <button
+                  onClick={() => {
+                    setIsInviteModalOpen(false)
+                    setSelectedUsers([])
+                    setSearchTerm('')
+                  }}
+                  className="rounded-lg p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+                >
+                  <X size={20} />
+                </button>
+              </div>
+
+              {/* Search */}
+              <div className="p-6 pb-3">
+                <div className="relative">
+                  <Search
+                    size={18}
+                    className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                  />
+
+                  <input
+                    type="text"
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    placeholder="Search by name or email..."
+                    className="w-full rounded-lg border border-slate-200 py-3 pl-10 pr-4 text-sm outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+                  />
+                </div>
+
+                <div className="mt-4 flex items-center justify-between">
+                  <p className="text-sm font-semibold text-slate-700">Available Members</p>
+
+                  <span className="text-xs font-medium text-indigo-600">
+                    {selectedUsers.length} selected
+                  </span>
+                </div>
+              </div>
+
+              {/* User List */}
+              <div className="max-h-72 space-y-2 overflow-y-auto px-6 pb-5">
+                {filteredUsers.length > 0 ? (
+                  filteredUsers.map((user) => {
+                    const isSelected = selectedUsers.includes(user.id)
+
+                    return (
+                      <button
+                        key={user.id}
+                        type="button"
+                        onClick={() => toggleUserSelection(user.id)}
+                        className={`flex w-full items-center justify-between rounded-xl border p-3 text-left transition ${
+                          isSelected
+                            ? 'border-indigo-300 bg-indigo-50'
+                            : 'border-slate-100 hover:border-indigo-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-3">
+                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-sm font-bold text-indigo-700">
+                            {user.firstName.charAt(0)}
+                            {user.lastName.charAt(0)}
+                          </div>
+
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-semibold text-slate-800">
+                              {user.firstName} {user.lastName}
+                            </p>
+                            <p className="truncate text-xs text-slate-500">{user.email}</p>
+                          </div>
+                        </div>
+
+                        <div
+                          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border ${
+                            isSelected
+                              ? 'border-indigo-600 bg-indigo-600 text-white'
+                              : 'border-slate-300 bg-white'
+                          }`}
+                        ></div>
+                      </button>
+                    )
+                  })
+                ) : (
+                  <div className="py-8 text-center">
+                    <Users size={30} className="mx-auto mb-3 text-slate-300" />
+
+                    <p className="font-semibold text-slate-700">No members found</p>
+
+                    <p className="mt-1 text-sm text-slate-500">
+                      Try another name or email address.
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {/* Modal Footer */}
+              <div className="flex flex-col-reverse gap-3 border-t border-slate-100 bg-slate-50 p-5 sm:flex-row sm:justify-end">
+                <button
+                  onClick={() => {
+                    setIsInviteModalOpen(false)
+                    setSelectedUsers([])
+                    setSearchTerm('')
+                  }}
+                  className="rounded-lg border border-slate-200 bg-white px-5 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-100"
+                >
+                  Cancel
+                </button>
+
+                <button
+                  onClick={handleInvite}
+                  disabled={selectedUsers.length === 0}
+                  className="rounded-lg bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Invite {selectedUsers.length > 0 ? selectedUsers.length : ''} Members
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   )
