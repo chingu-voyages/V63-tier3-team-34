@@ -8,6 +8,7 @@ export interface Attendee {
   lastName: string
   email: string
   status: InvitationResponse
+  checkedInAt?: string | null
 }
 
 export interface Event {

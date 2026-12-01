@@ -4,14 +4,14 @@ import type { Event, InvitationResponse } from '../../types/event'
 
 interface MyInvitationsProps {
   events: Event[]
-
+  userId: number
   onResponseChange: (eventId: number, response: InvitationResponse) => void
   onViewEvent: (event: Event) => void
 }
 
 export default function MyInvitations({
   events,
-
+  userId,
   onResponseChange,
   onViewEvent,
 }: MyInvitationsProps) {
@@ -59,7 +59,7 @@ export default function MyInvitations({
           <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
             {currentInvitations.map((event) => {
               const response: InvitationResponse =
-                event.attendees?.find((attendee) => attendee.id === 428)?.status ?? 'Pending'
+                event.attendees?.find((attendee) => attendee.id === userId)?.status ?? 'Pending'
 
               return (
                 <div

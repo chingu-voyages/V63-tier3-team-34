@@ -13,10 +13,10 @@ import {
   XCircle,
   UserPlus,
   Search,
-  Trash2,
   X,
 } from 'lucide-react'
 
+import type { Attendee } from '../../types/event'
 import type { EventData, InvitedGuest } from './CreateEvent'
 
 interface EventDetailsProps {
@@ -28,21 +28,10 @@ interface EventDetailsProps {
   }
   onEdit: () => void
   onBack: () => void
-
-  // Users who can be invited
   availableUsers?: InvitedGuest[]
-
-  // Parent component handles the actual data updates
   onInviteAttendees?: (attendees: Attendee[]) => void
   onRemoveAttendee?: (attendeeId: number) => void
-}
-
-export interface Attendee {
-  id: number
-  firstName: string
-  lastName: string
-  email: string
-  status: 'Accepted' | 'Pending' | 'Declined'
+  onCheckInAttendee?: (attendeeId: number) => void
 }
 
 // interface Event {
@@ -65,20 +54,50 @@ export default function EventDetails({
   availableUsers = [],
   onInviteAttendees,
   onRemoveAttendee,
+  onCheckInAttendee,
 }: EventDetailsProps) {
   const [isInviteModalOpen, setIsInviteModalOpen] = useState(false)
   const [searchTerm, setSearchTerm] = useState('')
   const [selectedUsers, setSelectedUsers] = useState<number[]>([])
 
+  // Attendee filtering and search
+  const [selectedAttendeeStatus, setSelectedAttendeeStatus] = useState<
+    'All' | 'Accepted' | 'Pending' | 'Declined'
+  >('All')
+
+  const [attendeeSearch, setAttendeeSearch] = useState('')
+
   const attendees = event.attendees ?? []
+
+  const acceptedAttendees = attendees.filter((attendee) => attendee.status === 'Accepted')
+
+  const checkedInAttendees = acceptedAttendees.filter((attendee) => attendee.checkedInAt)
+
+  const checkedInCount = checkedInAttendees.length
+  const acceptedCount = acceptedAttendees.length
+
+  const checkInPercentage =
+    acceptedCount > 0 ? Math.round((checkedInCount / acceptedCount) * 100) : 0
+
+  // Filter attendees by selected status and search term
+  const filteredAttendees = attendees.filter((attendee) => {
+    const matchesStatus =
+      selectedAttendeeStatus === 'All' || attendee.status === selectedAttendeeStatus
+
+    const search = attendeeSearch.toLowerCase()
+
+    const matchesSearch =
+      `${attendee.firstName} ${attendee.lastName}`.toLowerCase().includes(search) ||
+      attendee.email.toLowerCase().includes(search)
+
+    return matchesStatus && matchesSearch
+  })
 
   const statusStyles: Record<string, string> = {
     Upcoming: 'bg-green-100 text-green-700',
     Ongoing: 'bg-blue-100 text-blue-700',
     Past: 'bg-slate-100 text-slate-600',
   }
-
-  const acceptedCount = attendees.filter((attendee) => attendee.status === 'Accepted').length
 
   const pendingCount = attendees.filter((attendee) => attendee.status === 'Pending').length
 
@@ -131,13 +150,7 @@ export default function EventDetails({
 
   // Remove an attendee
   const handleRemoveAttendee = (attendee: Attendee) => {
-    const confirmed = window.confirm(
-      `Are you sure you want to remove ${attendee.firstName} ${attendee.lastName} from this event?`,
-    )
-
-    if (confirmed) {
-      onRemoveAttendee?.(attendee.id)
-    }
+    onRemoveAttendee?.(attendee.id)
   }
 
   //   const formattedDate = event.date
@@ -189,7 +202,6 @@ export default function EventDetails({
             </span>
           )}
         </div>
-
         {/* Event Header */}
         <div className="flex flex-col gap-4 border-b border-slate-100 p-6 sm:flex-row sm:items-center sm:justify-between sm:p-8">
           <div>
@@ -212,7 +224,6 @@ export default function EventDetails({
             Edit Event
           </button>
         </div>
-
         {/* Event Information */}
         <div className="grid grid-cols-1 gap-5 p-6 sm:grid-cols-2 sm:p-8">
           {/* Date */}
@@ -297,7 +308,6 @@ export default function EventDetails({
             </div>
           )}
         </div>
-
         {/* Description */}
         <div className="border-t border-slate-100 p-6 sm:p-8">
           <h2 className="text-lg font-bold text-slate-900">About This Event</h2>
@@ -314,7 +324,7 @@ export default function EventDetails({
             <div>
               <h2 className="text-lg font-bold text-slate-900">Attendees</h2>
               <p className="mt-1 text-sm text-slate-500">
-                View guests and their invitation responses.
+                View and manage event guests and their invitation responses.
               </p>
             </div>
 
@@ -336,31 +346,128 @@ export default function EventDetails({
             </div>
           </div>
 
-          {/* RSVP Summary */}
-          <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div className="rounded-xl bg-green-50 p-4">
-              <p className="text-sm font-medium text-green-700">Accepted</p>
-              <p className="mt-1 text-2xl font-bold text-green-800">{acceptedCount}</p>
+          {/* Check-in Statistics */}
+          <div className="grid grid-cols-3 gap-3 mb-5">
+            <div className="rounded-xl bg-emerald-50 p-4">
+              <p className="text-2xl font-bold text-emerald-700">{checkedInCount}</p>
+              <p className="text-sm text-emerald-700">Checked In</p>
             </div>
 
-            <div className="rounded-xl bg-amber-50 p-4">
-              <p className="text-sm font-medium text-amber-700">Pending</p>
-              <p className="mt-1 text-2xl font-bold text-amber-800">{pendingCount}</p>
+            <div className="rounded-xl bg-indigo-50 p-4">
+              <p className="text-2xl font-bold text-indigo-700">{acceptedCount}</p>
+              <p className="text-sm text-indigo-700">Accepted</p>
             </div>
 
-            <div className="rounded-xl bg-red-50 p-4">
-              <p className="text-sm font-medium text-red-700">Declined</p>
-              <p className="mt-1 text-2xl font-bold text-red-800">{declinedCount}</p>
+            <div className="rounded-xl bg-slate-100 p-4">
+              <p className="text-2xl font-bold text-slate-700">{checkInPercentage}%</p>
+              <p className="text-sm text-slate-600">Check-in Rate</p>
             </div>
           </div>
 
+          <div className="mb-6">
+            <div className="mb-2 flex justify-between text-sm">
+              <span className="font-medium text-gray-700">Check-in Progress</span>
+
+              <span className="text-gray-500">
+                {checkedInCount} of {acceptedCount} attendees
+              </span>
+            </div>
+
+            <div className="h-2.5 w-full overflow-hidden rounded-full bg-gray-200">
+              <div
+                className="h-full rounded-full bg-emerald-500 transition-all duration-300"
+                style={{ width: `${checkInPercentage}%` }}
+              />
+            </div>
+          </div>
+
+          {/* Attendee Status Filters */}
+          <div className="mb-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <button
+              type="button"
+              onClick={() =>
+                setSelectedAttendeeStatus(
+                  selectedAttendeeStatus === 'Accepted' ? 'All' : 'Accepted',
+                )
+              }
+              className={`flex items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-semibold transition ${
+                selectedAttendeeStatus === 'Accepted'
+                  ? 'border-green-600 bg-green-600 text-white shadow-sm'
+                  : 'border-green-200 bg-green-50 text-green-700 hover:bg-green-100'
+              }`}
+            >
+              <CheckCircle2 size={17} />
+              Accepted ({acceptedCount})
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setSelectedAttendeeStatus(selectedAttendeeStatus === 'Pending' ? 'All' : 'Pending')
+              }
+              className={`flex items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-semibold transition ${
+                selectedAttendeeStatus === 'Pending'
+                  ? 'border-amber-600 bg-amber-500 text-white shadow-sm'
+                  : 'border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100'
+              }`}
+            >
+              <Clock size={17} />
+              Pending ({pendingCount})
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setSelectedAttendeeStatus(
+                  selectedAttendeeStatus === 'Declined' ? 'All' : 'Declined',
+                )
+              }
+              className={`flex items-center justify-center gap-2 rounded-xl border px-4 py-3 text-sm font-semibold transition ${
+                selectedAttendeeStatus === 'Declined'
+                  ? 'border-red-600 bg-red-600 text-white shadow-sm'
+                  : 'border-red-200 bg-red-50 text-red-700 hover:bg-red-100'
+              }`}
+            >
+              <XCircle size={17} />
+              Declined ({declinedCount})
+            </button>
+          </div>
+
+          {/* Search Attendees */}
+          <div className="relative mb-5">
+            <Search size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+
+            <input
+              type="text"
+              value={attendeeSearch}
+              onChange={(e) => setAttendeeSearch(e.target.value)}
+              placeholder="Search attendees by name or email..."
+              className="w-full rounded-lg border border-slate-200 py-3 pl-10 pr-4 text-sm outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+            />
+          </div>
+
+          {/* Active Filter Information */}
+          <div className="mb-3 flex items-center justify-between">
+            <p className="text-sm font-semibold text-slate-700">
+              {selectedAttendeeStatus === 'All'
+                ? 'All Attendees'
+                : `${selectedAttendeeStatus} Attendees`}
+            </p>
+
+            <span className="text-xs text-slate-500">{filteredAttendees.length} found</span>
+          </div>
+
           {/* Attendee List */}
-          {attendees.length > 0 ? (
-            <div className="space-y-3">
-              {attendees.map((attendee) => (
+          {filteredAttendees.length > 0 ? (
+            <div
+              className={`space-y-3 ${
+                filteredAttendees.length > 5 ? 'max-h-[450px] overflow-y-auto pr-2' : ''
+              }`}
+            >
+              {filteredAttendees.map((attendee) => (
                 <div
                   key={attendee.id}
-                  className="flex flex-col justify-between gap-3 rounded-xl border border-slate-100 p-4 sm:flex-row sm:items-center"
+                  className="flex flex-col justify-between gap-3 rounded-xl border border-slate-100 p-4 transition hover:border-indigo-200 hover:bg-slate-50 sm:flex-row sm:items-center"
                 >
                   {/* Attendee Information */}
                   <div className="flex min-w-0 items-center gap-3">
@@ -375,10 +482,27 @@ export default function EventDetails({
                       </p>
                       <p className="truncate text-sm text-slate-500">{attendee.email}</p>
                     </div>
+
+                    {/* Check-in Toggle Button */}
+                    {attendee.status === 'Accepted' && onCheckInAttendee && (
+                      <button
+                        type="button"
+                        onClick={() => onCheckInAttendee(attendee.id)}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                          attendee.checkedInAt
+                            ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200'
+                            : 'bg-indigo-600 text-white hover:bg-indigo-700'
+                        }`}
+                      >
+                        <CheckCircle2 size={15} />
+                        {attendee.checkedInAt ? 'Checked In' : 'Check In'}
+                      </button>
+                    )}
                   </div>
 
-                  {/* RSVP Status and Remove Button */}
-                  <div className="flex shrink-0 items-center gap-3">
+                  {/* RSVP Status, Check-in, and Remove Button */}
+                  <div className="flex flex-wrap items-center gap-3">
+                    {/* RSVP Status */}
                     {attendee.status === 'Accepted' && (
                       <span className="inline-flex items-center gap-1.5 rounded-full bg-green-100 px-3 py-1.5 text-xs font-semibold text-green-700">
                         <CheckCircle2 size={14} />
@@ -400,13 +524,14 @@ export default function EventDetails({
                       </span>
                     )}
 
+                    {/* Remove Attendee */}
                     {onRemoveAttendee && (
                       <button
                         onClick={() => handleRemoveAttendee(attendee)}
                         title="Remove attendee"
-                        className="rounded-lg p-2 text-slate-400 transition hover:bg-red-50 hover:text-red-600"
+                        className="rounded-lg p-2 transition text-white text-xs bg-red-400 hover:bg-red-800"
                       >
-                        <Trash2 size={17} />
+                        Remove
                       </button>
                     )}
                   </div>
@@ -416,9 +541,11 @@ export default function EventDetails({
           ) : (
             <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-8 text-center">
               <Users size={30} className="mx-auto mb-3 text-slate-400" />
-              <p className="font-semibold text-slate-700">No attendees yet</p>
+
+              <p className="font-semibold text-slate-700">No attendees found</p>
+
               <p className="mt-1 text-sm text-slate-500">
-                Attendees will appear here when guests respond to invitations.
+                Try changing your status filter or search term.
               </p>
             </div>
           )}
