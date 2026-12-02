@@ -14,6 +14,8 @@ import {
   // Upload,
 } from 'lucide-react'
 
+import { exampleUsers } from './exampleUsers'
+
 export interface EventData {
   id?: string
   title: string
@@ -76,6 +78,7 @@ const defaultEvent: EventData = {
 export default function CreateEvent({ initialEvent, onSave, onCancel }: CreateEditEventProps) {
   const [activeTab, setActiveTab] = useState<Tab>('details')
   const [event, setEvent] = useState<EventData>(initialEvent || defaultEvent)
+
   const [imagePreview, setImagePreview] = useState(initialEvent?.image || '')
   const [citySuggestions, setCitySuggestions] = useState<CitySuggestion[]>([])
   const [isSearching, setIsSearching] = useState(false)
@@ -87,24 +90,6 @@ export default function CreateEvent({ initialEvent, onSave, onCancel }: CreateEd
   const [guestSearch, setGuestSearch] = useState('')
   const [invitedSearch, setInvitedSearch] = useState('')
 
-  const exampleUsers: InvitedGuest[] = [
-    { id: 1, firstName: 'John', lastName: 'Smith', email: 'john.smith@example.com' },
-    { id: 2, firstName: 'Sarah', lastName: 'Johnson', email: 'sarah.j@example.com' },
-    { id: 3, firstName: 'Michael', lastName: 'Brown', email: 'michael.b@example.com' },
-    { id: 4, firstName: 'Emily', lastName: 'Davis', email: 'emily.d@example.com' },
-    { id: 5, firstName: 'David', lastName: 'Wilson', email: 'david.w@example.com' },
-    { id: 6, firstName: 'Jessica', lastName: 'Taylor', email: 'jessica.t@example.com' },
-    { id: 7, firstName: 'James', lastName: 'Anderson', email: 'james.a@example.com' },
-    { id: 8, firstName: 'Ashley', lastName: 'Thomas', email: 'ashley.t@example.com' },
-    { id: 9, firstName: 'Robert', lastName: 'Jackson', email: 'robert.j@example.com' },
-    { id: 10, firstName: 'Amanda', lastName: 'White', email: 'amanda.w@example.com' },
-    { id: 11, firstName: 'Daniel', lastName: 'Martin', email: 'daniel.m@example.com' },
-    { id: 12, firstName: 'Olivia', lastName: 'Harris', email: 'olivia.h@example.com' },
-    { id: 13, firstName: 'Christopher', lastName: 'Lee', email: 'chris.lee@example.com' },
-    { id: 14, firstName: 'Sophia', lastName: 'Clark', email: 'sophia.c@example.com' },
-    { id: 15, firstName: 'Matthew', lastName: 'Lewis', email: 'matthew.l@example.com' },
-  ]
-
   const [selectedCoordinates, setSelectedCoordinates] = useState<{
     lat: number
     lon: number
@@ -115,6 +100,8 @@ export default function CreateEvent({ initialEvent, onSave, onCancel }: CreateEd
   const formRef = useRef<HTMLFormElement>(null)
 
   const isEditing = Boolean(initialEvent)
+
+  const users = exampleUsers
 
   useEffect(() => {
     const query = event.location.trim()
@@ -234,7 +221,7 @@ export default function CreateEvent({ initialEvent, onSave, onCancel }: CreateEd
   const labelClass = 'mb-1.5 block text-xs font-semibold text-slate-800'
 
   // Filter available users by first name, last name, or full name
-  const filteredUsers = exampleUsers.filter((user) => {
+  const filteredUsers = users.filter((user) => {
     const search = guestSearch.toLowerCase().trim()
 
     const fullName = `${user.firstName} ${user.lastName}`.toLowerCase()
@@ -587,7 +574,7 @@ export default function CreateEvent({ initialEvent, onSave, onCancel }: CreateEd
                   <div className="flex items-center justify-between">
                     <label className={labelClass}>Find Guests</label>
                     <span className="text-xs text-slate-400">
-                      {exampleUsers.length - invitedGuests.length} available
+                      {users.length - invitedGuests.length} available
                     </span>
                   </div>
 

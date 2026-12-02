@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import {
   CalendarDays,
   LayoutDashboard,
@@ -14,6 +15,7 @@ import {
   PlayCircle,
   ChevronDown,
   // ArrowRight,
+  Mail,
   Search,
   Menu,
   X,
@@ -21,36 +23,16 @@ import {
 import StatCard from './StatCard'
 import EventCard from './EventCard'
 import { exampleEvents } from './exampleEvents'
+import { exampleUsers } from './exampleUsers'
 import CreateEvent from './CreateEvent'
 import type { EventData } from './CreateEvent'
+import type { InvitedGuest } from './CreateEvent'
+import type { Attendee } from '../../types/event'
 import EventDetails from './EventDetails'
+import MyInvitations from './Invitations'
+import type { Event, InvitationResponse } from '../../types/event'
 
 type EventFilter = 'All' | 'Upcoming' | 'Ongoing' | 'Past'
-
-type EventStatus = 'Upcoming' | 'Ongoing' | 'Past'
-
-interface Event {
-  id: number
-  title: string
-  description?: string
-  eventType?: string
-  admissionPrice: number
-  maxGuests: number
-  date: string
-  time: string
-  location: string
-  status: EventStatus
-  image: string
-  attendees?: Attendee[]
-  // invitedGuests?: InvitedGuest[]
-}
-export interface Attendee {
-  id: number
-  firstName: string
-  lastName: string
-  email: string
-  status: 'Accepted' | 'Pending' | 'Declined'
-}
 
 export default function EventsDashboard() {
   const [events, setEvents] = useState<Event[]>(exampleEvents)
@@ -62,10 +44,21 @@ export default function EventsDashboard() {
   const [selection, setSelection] = useState('Dashboard')
   const [currentPage, setCurrentPage] = useState(1)
   const [showSuccessModal, setShowSuccessModal] = useState(false)
+  const [invitationIds, setInvitationIds] = useState<number[]>([2, 8, 10, 14, 18, 20])
+
+  const availableUsers: InvitedGuest[] = exampleUsers
 
   const EVENTS_PER_PAGE = 12
 
-  const user = { firstName: 'First', lastName: 'Last', role: 'Guest' }
+  const user = {
+    id: 428,
+    firstName: 'First',
+    lastName: 'Last',
+    email: 'example@email.com',
+    role: 'User',
+    invitations: [2, 8, 10, 14, 18, 20],
+    attending: [],
+  }
 
   const handleSave = (updatedEvent: EventData) => {
     setEvents((prevEvents) =>
@@ -90,6 +83,153 @@ export default function EventsDashboard() {
     console.log('Event creation cancelled')
   }
 
+  const handleInvitationResponse = (eventId: number, response: InvitationResponse) => {
+    // Create an attendee object using the current user's information.
+    const attendee = {
+      id: user.id,
+      firstName: user.firstName,
+      lastName: user.lastName,
+      email: user.email,
+      status: response,
+    }
+
+    // Update the event's attendee array.
+    setEvents((prevEvents) =>
+      prevEvents.map((event) => {
+        if (event.id !== eventId) return event
+
+        const existingAttendees = event.attendees ?? []
+
+        // Check whether this user is already an attendee.
+        const alreadyAttending = existingAttendees.some(
+          (existingAttendee) => existingAttendee.id === user.id,
+        )
+
+        return {
+          ...event,
+          attendees: alreadyAttending
+            ? existingAttendees.map((existingAttendee) =>
+                existingAttendee.id === user.id ? attendee : existingAttendee,
+              )
+            : [...existingAttendees, attendee],
+        }
+      }),
+    )
+
+    // Remove the event from the user's invitations.
+    setInvitationIds((prevIds) => prevIds.filter((id) => id !== eventId))
+  }
+
+  // Invite selected users to the selected event
+  const handleInviteAttendees = (newAttendees: Attendee[]) => {
+    if (!selectedEvent) return
+
+    setEvents((prevEvents) =>
+      prevEvents.map((event) => {
+        if (event.id !== selectedEvent.id) return event
+
+        const existingAttendees = event.attendees ?? []
+
+        const uniqueNewAttendees = newAttendees.filter(
+          (newAttendee) =>
+            !existingAttendees.some(
+              (existingAttendee) =>
+                existingAttendee.id === newAttendee.id ||
+                existingAttendee.email.toLowerCase() === newAttendee.email.toLowerCase(),
+            ),
+        )
+
+        return {
+          ...event,
+          attendees: [...existingAttendees, ...uniqueNewAttendees],
+        }
+      }),
+    )
+
+    setSelectedEvent((prevEvent) => {
+      if (!prevEvent) return prevEvent
+
+      const existingAttendees = prevEvent.attendees ?? []
+
+      const uniqueNewAttendees = newAttendees.filter(
+        (newAttendee) =>
+          !existingAttendees.some(
+            (existingAttendee) =>
+              existingAttendee.id === newAttendee.id ||
+              existingAttendee.email.toLowerCase() === newAttendee.email.toLowerCase(),
+          ),
+      )
+
+      return {
+        ...prevEvent,
+        attendees: [...existingAttendees, ...uniqueNewAttendees],
+      }
+    })
+  }
+
+  // Remove an attendee from the selected event
+  const handleRemoveAttendee = (attendeeId: number) => {
+    if (!selectedEvent) return
+
+    setEvents((prevEvents) =>
+      prevEvents.map((event) =>
+        event.id === selectedEvent.id
+          ? {
+              ...event,
+              attendees: (event.attendees ?? []).filter((attendee) => attendee.id !== attendeeId),
+            }
+          : event,
+      ),
+    )
+
+    setSelectedEvent((prevEvent) =>
+      prevEvent
+        ? {
+            ...prevEvent,
+            attendees: (prevEvent.attendees ?? []).filter((attendee) => attendee.id !== attendeeId),
+          }
+        : prevEvent,
+    )
+  }
+
+  // Toggle attendee check-in status
+  const handleCheckInAttendee = (attendeeId: number) => {
+    const updateAttendee = (attendee: Attendee): Attendee => {
+      // Only accepted attendees can be checked in
+      if (attendee.id !== attendeeId || attendee.status !== 'Accepted') {
+        return attendee
+      }
+
+      // Toggle check-in status
+      return {
+        ...attendee,
+        checkedInAt: attendee.checkedInAt ? null : new Date().toISOString(),
+      }
+    }
+
+    // Update the main events array
+    setEvents((previousEvents) =>
+      previousEvents.map((event) =>
+        event.id === selectedEvent?.id
+          ? {
+              ...event,
+              attendees: event.attendees?.map(updateAttendee),
+            }
+          : event,
+      ),
+    )
+
+    // Update the currently selected event
+    setSelectedEvent((previousEvent) =>
+      previousEvent
+        ? {
+            ...previousEvent,
+            attendees: previousEvent.attendees?.map(updateAttendee),
+          }
+        : null,
+    )
+  }
+
   const filteredEvents = useMemo(() => {
     return events.filter((event) => {
       const matchesSearch = event.title.toLowerCase().includes(search.toLowerCase())
@@ -99,6 +239,10 @@ export default function EventsDashboard() {
       return matchesSearch && matchesStatus
     })
   }, [events, search, statusFilter])
+
+  const invitedEvents = useMemo(() => {
+    return events.filter((event) => invitationIds.includes(event.id))
+  }, [events, invitationIds])
 
   // Calculate pagination
   const totalPages = Math.ceil(filteredEvents.length / EVENTS_PER_PAGE)
@@ -137,8 +281,10 @@ export default function EventsDashboard() {
       >
         <div className="mb-10 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <CalendarDays className="h-7 w-7 text-indigo-700" />
-            <span className="text-lg font-extrabold tracking-tight">EventPlanner</span>
+            <Link to="/" className="flex items-center gap-2 text-xl font-bold">
+              <img src="/logo.png" alt="" className="size-10 object-contain" />
+              EventAI
+            </Link>
           </div>
 
           <button
@@ -177,6 +323,19 @@ export default function EventsDashboard() {
           >
             <Calendar size={19} />
             My Events
+          </div>
+          <div
+            className={`flex items-center gap-3 rounded-lg px-3 py-3 text-sm hover:cursor-pointer ${
+              selection === 'My Invitations'
+                ? 'bg-indigo-100 font-semibold text-indigo-700'
+                : 'font-medium text-slate-600 transition hover:bg-indigo-50 hover:text-indigo-700'
+            }`}
+            onClick={() => {
+              setSelection('My Invitations')
+            }}
+          >
+            <Mail size={19} />
+            My Invitations
           </div>
 
           <div
@@ -482,6 +641,18 @@ export default function EventsDashboard() {
             </section>
           </div>
         ) : null}
+        {/* My Invitations */}
+        {selection === 'My Invitations' && (
+          <MyInvitations
+            events={invitedEvents}
+            userId={user.id}
+            onResponseChange={handleInvitationResponse}
+            onViewEvent={(event) => {
+              setSelectedEvent(event)
+              setSelection('Event Details')
+            }}
+          />
+        )}
         {/* Event Details */}
         {selection === 'Event Details' && selectedEvent && (
           <EventDetails
@@ -496,6 +667,11 @@ export default function EventsDashboard() {
               setSelectedEvent(null)
               setSelection('Dashboard')
             }}
+
+            availableUsers={availableUsers}
+            onInviteAttendees={handleInviteAttendees}
+            onRemoveAttendee={handleRemoveAttendee}
+            onCheckInAttendee={handleCheckInAttendee}
           />
         )}
 
