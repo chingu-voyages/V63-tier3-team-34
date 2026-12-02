@@ -27,7 +27,7 @@ import { exampleUsers } from './exampleUsers'
 import CreateEvent from './CreateEvent'
 import type { EventData } from './CreateEvent'
 import type { InvitedGuest } from './CreateEvent'
-import type { Attendee } from './EventDetails'
+import type { Attendee } from '../../types/event'
 import EventDetails from './EventDetails'
 import MyInvitations from './Invitations'
 import type { Event, InvitationResponse } from '../../types/event'
@@ -189,6 +189,44 @@ export default function EventsDashboard() {
             attendees: (prevEvent.attendees ?? []).filter((attendee) => attendee.id !== attendeeId),
           }
         : prevEvent,
+    )
+  }
+
+  // Toggle attendee check-in status
+  const handleCheckInAttendee = (attendeeId: number) => {
+    const updateAttendee = (attendee: Attendee): Attendee => {
+      // Only accepted attendees can be checked in
+      if (attendee.id !== attendeeId || attendee.status !== 'Accepted') {
+        return attendee
+      }
+
+      // Toggle check-in status
+      return {
+        ...attendee,
+        checkedInAt: attendee.checkedInAt ? null : new Date().toISOString(),
+      }
+    }
+
+    // Update the main events array
+    setEvents((previousEvents) =>
+      previousEvents.map((event) =>
+        event.id === selectedEvent?.id
+          ? {
+              ...event,
+              attendees: event.attendees?.map(updateAttendee),
+            }
+          : event,
+      ),
+    )
+
+    // Update the currently selected event
+    setSelectedEvent((previousEvent) =>
+      previousEvent
+        ? {
+            ...previousEvent,
+            attendees: previousEvent.attendees?.map(updateAttendee),
+          }
+        : null,
     )
   }
 
@@ -607,6 +645,7 @@ export default function EventsDashboard() {
         {selection === 'My Invitations' && (
           <MyInvitations
             events={invitedEvents}
+            userId={user.id}
             onResponseChange={handleInvitationResponse}
             onViewEvent={(event) => {
               setSelectedEvent(event)
@@ -629,14 +668,10 @@ export default function EventsDashboard() {
               setSelection('Dashboard')
             }}
 
-            // Users available to invite
             availableUsers={availableUsers}
-
-            // Invite selected users
             onInviteAttendees={handleInviteAttendees}
-
-            // Remove an existing attendee
             onRemoveAttendee={handleRemoveAttendee}
+            onCheckInAttendee={handleCheckInAttendee}
           />
         )}
 
