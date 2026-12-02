@@ -308,7 +308,7 @@ export default function EventsDashboard() {
             }}
           >
             <LayoutDashboard size={19} />
-            Dashboard
+            Events
           </div>
 
           <div
@@ -336,6 +336,19 @@ export default function EventsDashboard() {
           >
             <Mail size={19} />
             My Invitations
+          </div>
+          <div
+            className={`flex items-center gap-3 rounded-lg px-3 py-3 text-sm hover:cursor-pointer ${
+              selection === 'My Attendance'
+                ? 'bg-indigo-100 font-semibold text-indigo-700'
+                : 'font-medium text-slate-600 transition hover:bg-indigo-50 hover:text-indigo-700'
+            }`}
+            onClick={() => {
+              setSelection('My Attendance')
+            }}
+          >
+            <Users size={19} />
+            My Attendance
           </div>
 
           <div
@@ -378,20 +391,6 @@ export default function EventsDashboard() {
           >
             <CircleDollarSign size={19} />
             Financial
-          </div>
-
-          <div
-            className={`flex items-center gap-3 rounded-lg px-3 py-3 text-sm hover:cursor-pointer ${
-              selection === 'Groups'
-                ? 'bg-indigo-100 font-semibold text-indigo-700'
-                : 'font-medium text-slate-600 transition hover:bg-indigo-50 hover:text-indigo-700'
-            }`}
-            onClick={() => {
-              setSelection('Groups')
-            }}
-          >
-            <Users size={19} />
-            Groups
           </div>
 
           <div
