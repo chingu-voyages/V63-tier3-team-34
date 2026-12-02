@@ -1,6 +1,6 @@
 import request from 'supertest'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Event } from '../db/schema.js'
+import type { Event, User } from '../db/schema.js'
 
 vi.mock('../db/events-repo.js', () => ({
   createEvent: vi.fn(),
@@ -10,16 +10,32 @@ vi.mock('../db/events-repo.js', () => ({
   deleteEvent: vi.fn(),
 }))
 
+vi.mock('../db/sessions-repo.js', () => ({
+  findUserBySessionId: vi.fn(),
+}))
+
 const { createEvent, findEventById, findEventByShareToken, updateEvent, deleteEvent } =
   await import('../db/events-repo.js')
+const { findUserBySessionId } = await import('../db/sessions-repo.js')
 const { app } = await import('../app.js')
 
 const invalidDate = (name: string) =>
   `${name} must be an ISO 8601 date-time with a timezone, e.g. 2026-12-01T18:00:00Z`
 
+const host: User = {
+  id: '0b9d3f0e-6c1f-4f65-9d0f-3f1f0a3c8a11',
+  email: 'ada@example.com',
+  firstName: 'Ada',
+  lastName: 'Lovelace',
+  avatarUrl: null,
+  createdAt: new Date('2026-11-01T00:00:00Z'),
+  updatedAt: new Date('2026-11-01T00:00:00Z'),
+}
+
 const sample: Event = {
   id: '14835685-efc2-45f6-b5fc-c78b59d99fc0',
   shareToken: '4u-5zoKZ90hicHJ8buaX7A',
+  hostId: host.id,
   title: 'Kickoff',
   description: null,
   location: null,
@@ -27,7 +43,6 @@ const sample: Event = {
   endsAt: null,
   eventType: null,
   imageUrl: null,
-  guestEmails: [],
   maxGuests: null,
   admissionPrice: null,
   isPublic: false,
@@ -42,17 +57,49 @@ beforeEach(() => {
   vi.mocked(findEventByShareToken).mockReset()
   vi.mocked(updateEvent).mockReset()
   vi.mocked(deleteEvent).mockReset()
+  // Any request that carries a session cookie is treated as the host being logged in.
+  vi.mocked(findUserBySessionId).mockReset().mockResolvedValue(host)
 })
 
+const sessionCookie = 'session=test-token'
+
+/** A create request from a logged-in user. */
+const postEvent = () => request(app).post('/api/events').set('Cookie', sessionCookie)
+
 describe('POST /api/events', () => {
-  it('creates an event and returns it with a shareToken', async () => {
-    vi.mocked(createEvent).mockResolvedValue(sample)
+  it('rejects a request without a session cookie', async () => {
     const res = await request(app)
       .post('/api/events')
       .send({ title: 'Kickoff', startsAt: '2026-12-01T18:00:00Z' })
+    expect(res.status).toBe(401)
+    expect(res.body).toEqual({ error: 'Authentication required' })
+    expect(createEvent).not.toHaveBeenCalled()
+  })
+
+  it('rejects an unknown or expired session', async () => {
+    vi.mocked(findUserBySessionId).mockResolvedValue(undefined)
+    const res = await postEvent().send({ title: 'Kickoff', startsAt: '2026-12-01T18:00:00Z' })
+    expect(res.status).toBe(401)
+    expect(createEvent).not.toHaveBeenCalled()
+  })
+
+  it('ignores a client-supplied hostId', async () => {
+    vi.mocked(createEvent).mockResolvedValue(sample)
+    await postEvent().send({
+      title: 'Kickoff',
+      startsAt: '2026-12-01T18:00:00Z',
+      hostId: '11111111-1111-4111-8111-111111111111',
+    })
+    expect(vi.mocked(createEvent).mock.calls[0]![0]).toHaveProperty('hostId', host.id)
+  })
+
+  it('creates an event and returns it with a shareToken', async () => {
+    vi.mocked(createEvent).mockResolvedValue(sample)
+    const res = await postEvent().send({ title: 'Kickoff', startsAt: '2026-12-01T18:00:00Z' })
     expect(res.status).toBe(201)
     expect(res.body.shareToken).toBe(sample.shareToken)
     expect(createEvent).toHaveBeenCalledWith({
+      hostId: host.id,
       title: 'Kickoff',
       startsAt: new Date('2026-12-01T18:00:00Z'),
     })
@@ -60,7 +107,7 @@ describe('POST /api/events', () => {
 
   it('trims text and stores blank optional fields as null', async () => {
     vi.mocked(createEvent).mockResolvedValue(sample)
-    const res = await request(app).post('/api/events').send({
+    const res = await postEvent().send({
       title: ' Kickoff ',
       startsAt: '2026-12-01T20:00:00+02:00',
       endsAt: '',
@@ -69,6 +116,7 @@ describe('POST /api/events', () => {
     })
     expect(res.status).toBe(201)
     expect(createEvent).toHaveBeenCalledWith({
+      hostId: host.id,
       title: 'Kickoff',
       startsAt: new Date('2026-12-01T18:00:00Z'),
       endsAt: null,
@@ -77,28 +125,25 @@ describe('POST /api/events', () => {
     })
   })
 
-  it('accepts the event type, image, guest and settings fields', async () => {
+  it('accepts the event type, image, capacity and settings fields', async () => {
     vi.mocked(createEvent).mockResolvedValue(sample)
-    const res = await request(app)
-      .post('/api/events')
-      .send({
-        title: 'Kickoff',
-        startsAt: '2026-12-01T18:00:00Z',
-        eventType: ' Team Building ',
-        imageUrl: 'https://images.example.com/kickoff.png',
-        guestEmails: [' Ada@Example.com ', 'ada@example.com', 'grace@example.com'],
-        maxGuests: 50,
-        admissionPrice: 19.99,
-        isPublic: true,
-        rsvpEnabled: false,
-      })
+    const res = await postEvent().send({
+      title: 'Kickoff',
+      startsAt: '2026-12-01T18:00:00Z',
+      eventType: ' Team Building ',
+      imageUrl: 'https://images.example.com/kickoff.png',
+      maxGuests: 50,
+      admissionPrice: 19.99,
+      isPublic: true,
+      rsvpEnabled: false,
+    })
     expect(res.status).toBe(201)
     expect(createEvent).toHaveBeenCalledWith({
+      hostId: host.id,
       title: 'Kickoff',
       startsAt: new Date('2026-12-01T18:00:00Z'),
       eventType: 'Team Building',
       imageUrl: 'https://images.example.com/kickoff.png',
-      guestEmails: ['ada@example.com', 'grace@example.com'],
       maxGuests: 50,
       admissionPrice: 19.99,
       isPublic: true,
@@ -108,7 +153,7 @@ describe('POST /api/events', () => {
 
   it('treats blank optional number and image fields as null', async () => {
     vi.mocked(createEvent).mockResolvedValue(sample)
-    const res = await request(app).post('/api/events').send({
+    const res = await postEvent().send({
       title: 'Kickoff',
       startsAt: '2026-12-01T18:00:00Z',
       eventType: '',
@@ -118,6 +163,7 @@ describe('POST /api/events', () => {
     })
     expect(res.status).toBe(201)
     expect(createEvent).toHaveBeenCalledWith({
+      hostId: host.id,
       title: 'Kickoff',
       startsAt: new Date('2026-12-01T18:00:00Z'),
       eventType: null,
@@ -127,25 +173,21 @@ describe('POST /api/events', () => {
     })
   })
 
-  it('rejects invalid event type, image, guest and settings fields', async () => {
-    const res = await request(app)
-      .post('/api/events')
-      .send({
-        title: 'Kickoff',
-        startsAt: '2026-12-01T18:00:00Z',
-        eventType: 'x'.repeat(51),
-        imageUrl: 'blob:http://localhost:5173/3f1c',
-        guestEmails: ['ada@example.com', 'not-an-email'],
-        maxGuests: 0,
-        admissionPrice: 9.999,
-        isPublic: 'yes',
-        rsvpEnabled: null,
-      })
+  it('rejects invalid event type, image, capacity and settings fields', async () => {
+    const res = await postEvent().send({
+      title: 'Kickoff',
+      startsAt: '2026-12-01T18:00:00Z',
+      eventType: 'x'.repeat(51),
+      imageUrl: 'blob:http://localhost:5173/3f1c',
+      maxGuests: 0,
+      admissionPrice: 9.999,
+      isPublic: 'yes',
+      rsvpEnabled: null,
+    })
     expect(res.status).toBe(400)
     expect(res.body.details).toEqual([
       'eventType must be at most 50 characters',
       'imageUrl must be an http or https URL',
-      'guestEmails: "not-an-email" is not a valid email address',
       'maxGuests must be a whole number of at least 1',
       'admissionPrice must be a number of at least 0 with at most 2 decimal places',
       'isPublic must be true or false',
@@ -181,16 +223,6 @@ describe('POST /api/events', () => {
       'admissionPrice must be a number of at least 0 with at most 2 decimal places',
     ],
     [
-      'guestEmails as a string',
-      { guestEmails: 'ada@example.com' },
-      'guestEmails must be an array of email addresses',
-    ],
-    [
-      'a non-string guest email',
-      { guestEmails: [5] },
-      'guestEmails must be an array of email addresses',
-    ],
-    [
       'a javascript: imageUrl',
       { imageUrl: 'javascript:alert(1)' },
       'imageUrl must be an http or https URL',
@@ -201,16 +233,18 @@ describe('POST /api/events', () => {
       'imageUrl must be an http or https URL',
     ],
   ])('rejects %s', async (_name, fields, expected) => {
-    const res = await request(app)
-      .post('/api/events')
-      .send({ title: 'Kickoff', startsAt: '2026-12-01T18:00:00Z', ...fields })
+    const res = await postEvent().send({
+      title: 'Kickoff',
+      startsAt: '2026-12-01T18:00:00Z',
+      ...fields,
+    })
     expect(res.status).toBe(400)
     expect(res.body.details).toEqual([expected])
   })
 
   it('accepts a localhost imageUrl and a free admissionPrice of 0', async () => {
     vi.mocked(createEvent).mockResolvedValue(sample)
-    const res = await request(app).post('/api/events').send({
+    const res = await postEvent().send({
       title: 'Kickoff',
       startsAt: '2026-12-01T18:00:00Z',
       imageUrl: 'http://localhost:3000/kickoff.png',
@@ -219,18 +253,33 @@ describe('POST /api/events', () => {
     expect(res.status).toBe(201)
   })
 
+  it('ignores guestEmails, which were replaced by invitations', async () => {
+    vi.mocked(createEvent).mockResolvedValue(sample)
+    const res = await postEvent().send({
+      title: 'Kickoff',
+      startsAt: '2026-12-01T18:00:00Z',
+      guestEmails: ['ada@example.com'],
+    })
+    expect(res.status).toBe(201)
+    expect(vi.mocked(createEvent).mock.calls[0]![0]).not.toHaveProperty('guestEmails')
+    expect(res.body).not.toHaveProperty('guestEmails')
+  })
+
   it('ignores a client-supplied shareToken', async () => {
     vi.mocked(createEvent).mockResolvedValue(sample)
-    await request(app)
-      .post('/api/events')
-      .send({ title: 'Kickoff', startsAt: '2026-12-01T18:00:00Z', shareToken: 'mine' })
+    await postEvent().send({
+      title: 'Kickoff',
+      startsAt: '2026-12-01T18:00:00Z',
+      shareToken: 'mine',
+    })
     expect(vi.mocked(createEvent).mock.calls[0]![0]).not.toHaveProperty('shareToken')
   })
 
   it('rejects a missing title and invalid dates', async () => {
-    const res = await request(app)
-      .post('/api/events')
-      .send({ startsAt: 'yesterday-ish', endsAt: '2026-12-01T18:00:00Z' })
+    const res = await postEvent().send({
+      startsAt: 'yesterday-ish',
+      endsAt: '2026-12-01T18:00:00Z',
+    })
     expect(res.status).toBe(400)
     expect(res.body.error).toBe('Validation failed')
     expect(res.body.details).toEqual(['title is required', invalidDate('startsAt')])
@@ -238,21 +287,19 @@ describe('POST /api/events', () => {
   })
 
   it('rejects a date-time without a timezone', async () => {
-    const res = await request(app)
-      .post('/api/events')
-      .send({ title: 'Kickoff', startsAt: '2026-12-01T18:00:00' })
+    const res = await postEvent().send({ title: 'Kickoff', startsAt: '2026-12-01T18:00:00' })
     expect(res.status).toBe(400)
     expect(res.body.details).toEqual([invalidDate('startsAt')])
   })
 
   it('rejects a request without a JSON body', async () => {
-    const res = await request(app).post('/api/events')
+    const res = await postEvent()
     expect(res.status).toBe(400)
     expect(res.body.details).toEqual(['Request body must be a JSON object'])
   })
 
   it('rejects endsAt before startsAt', async () => {
-    const res = await request(app).post('/api/events').send({
+    const res = await postEvent().send({
       title: 'Kickoff',
       startsAt: '2026-12-01T18:00:00Z',
       endsAt: '2026-12-01T17:00:00Z',
@@ -304,10 +351,34 @@ describe('GET /api/events/:id', () => {
 })
 
 describe('PATCH /api/events/:id', () => {
+  it('rejects a request without a session', async () => {
+    const res = await request(app).patch(`/api/events/${sample.id}`).send({ title: 'Kickoff v2' })
+    expect(res.status).toBe(401)
+    expect(findEventById).not.toHaveBeenCalled()
+    expect(updateEvent).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['an event hosted by someone else', '11111111-1111-4111-8111-111111111111'],
+    ['an event from before logins, which has no host', null],
+  ])('refuses to change %s', async (_name, hostId) => {
+    vi.mocked(findEventById).mockResolvedValue({ ...sample, hostId })
+    const res = await request(app)
+      .patch(`/api/events/${sample.id}`)
+      .set('Cookie', sessionCookie)
+      .send({ title: 'Kickoff v2' })
+    expect(res.status).toBe(403)
+    expect(res.body).toEqual({ error: 'Only the host of this event can do that' })
+    expect(updateEvent).not.toHaveBeenCalled()
+  })
+
   it('updates only the fields that were sent', async () => {
     vi.mocked(findEventById).mockResolvedValue(sample)
     vi.mocked(updateEvent).mockResolvedValue({ ...sample, title: 'Kickoff v2' })
-    const res = await request(app).patch(`/api/events/${sample.id}`).send({ title: ' Kickoff v2 ' })
+    const res = await request(app)
+      .patch(`/api/events/${sample.id}`)
+      .set('Cookie', sessionCookie)
+      .send({ title: ' Kickoff v2 ' })
     expect(res.status).toBe(200)
     expect(res.body.title).toBe('Kickoff v2')
     expect(updateEvent).toHaveBeenCalledWith(sample.id, { title: 'Kickoff v2' })
@@ -319,19 +390,20 @@ describe('PATCH /api/events/:id', () => {
     vi.mocked(updateEvent).mockResolvedValue(sample)
     const res = await request(app)
       .patch(`/api/events/${sample.id}`)
+      .set('Cookie', sessionCookie)
       .send({ location: null, endsAt: null })
     expect(res.status).toBe(200)
     expect(updateEvent).toHaveBeenCalledWith(sample.id, { location: null, endsAt: null })
   })
 
-  it('updates the event type, image, guest and settings fields', async () => {
+  it('updates the event type, capacity and settings fields', async () => {
     vi.mocked(findEventById).mockResolvedValue(sample)
     vi.mocked(updateEvent).mockResolvedValue(sample)
     const res = await request(app)
       .patch(`/api/events/${sample.id}`)
+      .set('Cookie', sessionCookie)
       .send({
         eventType: 'Workshop',
-        guestEmails: ['Grace@Example.com'],
         maxGuests: 20,
         isPublic: true,
         rsvpEnabled: false,
@@ -339,14 +411,13 @@ describe('PATCH /api/events/:id', () => {
     expect(res.status).toBe(200)
     expect(updateEvent).toHaveBeenCalledWith(sample.id, {
       eventType: 'Workshop',
-      guestEmails: ['grace@example.com'],
       maxGuests: 20,
       isPublic: true,
       rsvpEnabled: false,
     })
   })
 
-  it('clears the nullable new fields with null and the guest list with []', async () => {
+  it('clears the nullable new fields with null', async () => {
     vi.mocked(findEventById).mockResolvedValue(sample)
     vi.mocked(updateEvent).mockResolvedValue(sample)
     const cleared = {
@@ -354,20 +425,22 @@ describe('PATCH /api/events/:id', () => {
       imageUrl: null,
       maxGuests: null,
       admissionPrice: null,
-      guestEmails: [],
     }
-    const res = await request(app).patch(`/api/events/${sample.id}`).send(cleared)
+    const res = await request(app)
+      .patch(`/api/events/${sample.id}`)
+      .set('Cookie', sessionCookie)
+      .send(cleared)
     expect(res.status).toBe(200)
     expect(updateEvent).toHaveBeenCalledWith(sample.id, cleared)
   })
 
-  it('rejects null for the guest list and the boolean settings', async () => {
+  it('rejects null for the boolean settings', async () => {
     const res = await request(app)
       .patch(`/api/events/${sample.id}`)
-      .send({ guestEmails: null, isPublic: null, rsvpEnabled: null })
+      .set('Cookie', sessionCookie)
+      .send({ isPublic: null, rsvpEnabled: null })
     expect(res.status).toBe(400)
     expect(res.body.details).toEqual([
-      'guestEmails must be an array of email addresses',
       'isPublic must be true or false',
       'rsvpEnabled must be true or false',
     ])
@@ -379,6 +452,7 @@ describe('PATCH /api/events/:id', () => {
     vi.mocked(updateEvent).mockResolvedValue(sample)
     await request(app)
       .patch(`/api/events/${sample.id}`)
+      .set('Cookie', sessionCookie)
       .send({ title: 'Kickoff', id: 'other', shareToken: 'mine' })
     expect(updateEvent).toHaveBeenCalledWith(sample.id, { title: 'Kickoff' })
   })
@@ -386,6 +460,7 @@ describe('PATCH /api/events/:id', () => {
   it('rejects an empty title, a cleared startsAt and invalid dates', async () => {
     const res = await request(app)
       .patch(`/api/events/${sample.id}`)
+      .set('Cookie', sessionCookie)
       .send({ title: '  ', startsAt: null, endsAt: 'later' })
     expect(res.status).toBe(400)
     expect(res.body.details).toEqual([
@@ -397,7 +472,10 @@ describe('PATCH /api/events/:id', () => {
   })
 
   it('rejects a body with no updatable fields', async () => {
-    const res = await request(app).patch(`/api/events/${sample.id}`).send({ shareToken: 'mine' })
+    const res = await request(app)
+      .patch(`/api/events/${sample.id}`)
+      .set('Cookie', sessionCookie)
+      .send({ shareToken: 'mine' })
     expect(res.status).toBe(400)
     expect(findEventById).not.toHaveBeenCalled()
     expect(updateEvent).not.toHaveBeenCalled()
@@ -407,6 +485,7 @@ describe('PATCH /api/events/:id', () => {
     vi.mocked(findEventById).mockResolvedValue(sample)
     const res = await request(app)
       .patch(`/api/events/${sample.id}`)
+      .set('Cookie', sessionCookie)
       .send({ endsAt: '2026-12-01T17:00:00Z' })
     expect(res.status).toBe(400)
     expect(res.body.details).toContain('endsAt must be after startsAt')
@@ -420,6 +499,7 @@ describe('PATCH /api/events/:id', () => {
     })
     const res = await request(app)
       .patch(`/api/events/${sample.id}`)
+      .set('Cookie', sessionCookie)
       .send({ startsAt: '2026-12-01T21:00:00Z' })
     expect(res.status).toBe(400)
     expect(res.body.details).toContain('endsAt must be after startsAt')
@@ -428,13 +508,19 @@ describe('PATCH /api/events/:id', () => {
 
   it('returns 404 for an unknown id', async () => {
     vi.mocked(findEventById).mockResolvedValue(undefined)
-    const res = await request(app).patch(`/api/events/${sample.id}`).send({ title: 'Kickoff' })
+    const res = await request(app)
+      .patch(`/api/events/${sample.id}`)
+      .set('Cookie', sessionCookie)
+      .send({ title: 'Kickoff' })
     expect(res.status).toBe(404)
     expect(updateEvent).not.toHaveBeenCalled()
   })
 
   it('rejects an id that is not a UUID', async () => {
-    const res = await request(app).patch('/api/events/not-a-uuid').send({ title: 'Kickoff' })
+    const res = await request(app)
+      .patch('/api/events/not-a-uuid')
+      .set('Cookie', sessionCookie)
+      .send({ title: 'Kickoff' })
     expect(res.status).toBe(400)
     expect(res.body.details).toEqual(['id must be a valid UUID'])
     expect(findEventById).not.toHaveBeenCalled()
@@ -442,23 +528,40 @@ describe('PATCH /api/events/:id', () => {
 })
 
 describe('DELETE /api/events/:id', () => {
-  it('deletes the event and returns 204', async () => {
-    vi.mocked(deleteEvent).mockResolvedValue(true)
+  it('rejects a request without a session', async () => {
     const res = await request(app).delete(`/api/events/${sample.id}`)
+    expect(res.status).toBe(401)
+    expect(deleteEvent).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['an event hosted by someone else', '11111111-1111-4111-8111-111111111111'],
+    ['an event from before logins, which has no host', null],
+  ])('refuses to delete %s', async (_name, hostId) => {
+    vi.mocked(findEventById).mockResolvedValue({ ...sample, hostId })
+    const res = await request(app).delete(`/api/events/${sample.id}`).set('Cookie', sessionCookie)
+    expect(res.status).toBe(403)
+    expect(deleteEvent).not.toHaveBeenCalled()
+  })
+
+  it('deletes the event and returns 204', async () => {
+    vi.mocked(findEventById).mockResolvedValue(sample)
+    vi.mocked(deleteEvent).mockResolvedValue(true)
+    const res = await request(app).delete(`/api/events/${sample.id}`).set('Cookie', sessionCookie)
     expect(res.status).toBe(204)
     expect(res.body).toEqual({})
     expect(deleteEvent).toHaveBeenCalledWith(sample.id)
   })
 
   it('returns 404 for an unknown id', async () => {
-    vi.mocked(deleteEvent).mockResolvedValue(false)
-    const res = await request(app).delete(`/api/events/${sample.id}`)
+    vi.mocked(findEventById).mockResolvedValue(undefined)
+    const res = await request(app).delete(`/api/events/${sample.id}`).set('Cookie', sessionCookie)
     expect(res.status).toBe(404)
     expect(res.body.error).toBe('Event not found')
   })
 
   it('rejects an id that is not a UUID without querying', async () => {
-    const res = await request(app).delete('/api/events/not-a-uuid')
+    const res = await request(app).delete('/api/events/not-a-uuid').set('Cookie', sessionCookie)
     expect(res.status).toBe(400)
     expect(deleteEvent).not.toHaveBeenCalled()
   })
