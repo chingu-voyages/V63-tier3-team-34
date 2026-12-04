@@ -36,6 +36,7 @@ import {
   createEvent,
   deleteEvent,
   fetchEvent,
+  fetchAllEvents,
   fetchMyEvents,
   toDashboardEvent,
   type ApiEventStatus,
@@ -129,28 +130,51 @@ export default function EventsDashboard({ account }: { account: User }) {
 
   useEffect(() => {
     let cancelled = false
-    fetchMyEvents({
+
+    const requestOptions = {
       page: currentPage,
       pageSize: EVENTS_PER_PAGE,
       status: statusParam[statusFilter],
-      isSample: eventsView === 'My Events' ? false : undefined,
       search: searchQuery || undefined,
-    })
+    }
+
+    const request =
+      eventsView === 'Dashboard' ? fetchAllEvents(requestOptions) : fetchMyEvents(requestOptions)
+
+    request
       .then((list) => {
         if (cancelled) return
+
         const { total, totalPages: pages } = list.pagination
-        // Past the last page, for example after events were deleted: show the last page.
+
         if (list.events.length === 0 && pages > 0) {
           setCurrentPage(pages)
           return
         }
+
         setEvents(list.events.map((event) => toDashboardEvent(event)))
         setCounts(list.counts)
-        setLoaded({ queryKey, filterKey, failed: false, total, totalPages: pages })
+
+        setLoaded({
+          queryKey,
+          filterKey,
+          failed: false,
+          total,
+          totalPages: pages,
+        })
       })
       .catch(() => {
-        if (!cancelled) setLoaded({ queryKey, filterKey, failed: true, total: 0, totalPages: 0 })
+        if (!cancelled) {
+          setLoaded({
+            queryKey,
+            filterKey,
+            failed: true,
+            total: 0,
+            totalPages: 0,
+          })
+        }
       })
+
     return () => {
       cancelled = true
     }
@@ -513,6 +537,19 @@ export default function EventsDashboard({ account }: { account: User }) {
             <Mail size={19} />
             My Invitations
           </div>
+          <div
+            className={`flex items-center gap-3 rounded-lg px-3 py-3 text-sm hover:cursor-pointer ${
+              selection === 'Attending'
+                ? 'bg-indigo-100 font-semibold text-indigo-700'
+                : 'font-medium text-slate-600 transition hover:bg-indigo-50 hover:text-indigo-700'
+            }`}
+            onClick={() => {
+              setSelection('Attending')
+            }}
+          >
+            <Users size={19} />
+            Attending
+          </div>
 
           <div
             className={`flex items-center gap-3 rounded-lg px-3 py-3 text-sm hover:cursor-pointer ${
@@ -554,20 +591,6 @@ export default function EventsDashboard({ account }: { account: User }) {
           >
             <CircleDollarSign size={19} />
             Financial
-          </div>
-
-          <div
-            className={`flex items-center gap-3 rounded-lg px-3 py-3 text-sm hover:cursor-pointer ${
-              selection === 'Groups'
-                ? 'bg-indigo-100 font-semibold text-indigo-700'
-                : 'font-medium text-slate-600 transition hover:bg-indigo-50 hover:text-indigo-700'
-            }`}
-            onClick={() => {
-              setSelection('Groups')
-            }}
-          >
-            <Users size={19} />
-            Groups
           </div>
 
           <div
@@ -879,6 +902,7 @@ export default function EventsDashboard({ account }: { account: User }) {
             onViewEvent={openEventDetails}
           />
         )}
+
         {/* Event Details */}
         {selection === 'Event Details' && selectedEvent && detailsState === 'loading' && (
           <EventDetailsSkeleton onBack={closeEventDetails} />
@@ -942,15 +966,14 @@ export default function EventsDashboard({ account }: { account: User }) {
               id: String(selectedEvent.id),
               description: selectedEvent.description || '',
               eventType: selectedEvent.eventType || 'Other',
-              // No guest limit: the details page leaves the capacity out.
               maxGuests: selectedEvent.maxGuests ?? undefined,
-              // No price set is shown the same way as a free event.
               admissionPrice: selectedEvent.admissionPrice ?? 0,
             }}
+            currentUser={account}
+            isHost={selectedEvent.hostId === account.id}
             onEdit={() => setSelection('Edit Event')}
             onBack={closeEventDetails}
             onDelete={handleDelete}
-
             availableUsers={availableUsers}
             onInviteAttendees={handleInviteAttendees}
             onRemoveAttendee={handleRemoveAttendee}

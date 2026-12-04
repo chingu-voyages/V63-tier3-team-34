@@ -1,4 +1,5 @@
 import type { Event, EventStatus } from '@/types/event'
+import type { Registration, ReferralSource, RegistrationStatus } from '@/types/event'
 
 /** An event as the API returns it (see "The event object" in server/AGENTS.md). */
 export interface ApiEvent {
@@ -119,6 +120,27 @@ export interface EventListQuery {
 }
 
 /**
+ * One page of all events, regardless of who hosts them.
+ * The server handles ordering, paging, filtering and searching.
+ */
+export async function fetchAllEvents(query: EventListQuery): Promise<EventList> {
+  const params = new URLSearchParams({
+    page: String(query.page),
+    pageSize: String(query.pageSize),
+  })
+
+  if (query.status) params.set('status', query.status)
+  if (query.isSample !== undefined) params.set('isSample', String(query.isSample))
+  if (query.search) params.set('search', query.search)
+
+  const response = await fetch(`/api/events/all?${params.toString()}`)
+
+  if (!response.ok) throw await toApiError(response)
+
+  return (await response.json()) as EventList
+}
+
+/**
  * One page of the events the signed-in user hosts. The server does the ordering, the paging,
  * the status filter and the search. Rejects when the request fails.
  */
@@ -185,5 +207,54 @@ export function toDashboardEvent(event: ApiEvent, now = new Date()): Event {
     imageUrl: event.imageUrl,
     isPublic: event.isPublic,
     rsvpEnabled: event.rsvpEnabled,
+    hostId: event.hostId,
   }
+}
+
+export async function createRegistration(
+  eventId: string,
+  input: {
+    referralSource: ReferralSource
+    referralOther?: string
+  },
+): Promise<Registration> {
+  const response = await fetch(
+    `/api/events/${encodeURIComponent(eventId)}/registrations`,
+    jsonRequest('POST', input),
+  )
+
+  if (!response.ok) throw await toApiError(response)
+
+  return (await response.json()) as Registration
+}
+
+export async function fetchMyRegistration(eventId: string): Promise<Registration | null> {
+  const response = await fetch(`/api/events/${encodeURIComponent(eventId)}/registrations/me`)
+
+  if (!response.ok) throw await toApiError(response)
+
+  return (await response.json()) as Registration | null
+}
+
+export async function fetchEventRegistrations(eventId: string): Promise<Registration[]> {
+  const response = await fetch(`/api/events/${encodeURIComponent(eventId)}/registrations`)
+
+  if (!response.ok) throw await toApiError(response)
+
+  return (await response.json()) as Registration[]
+}
+
+export async function updateRegistration(
+  eventId: string,
+  registrationId: string,
+  status: Extract<RegistrationStatus, 'accepted' | 'declined'>,
+): Promise<Registration> {
+  const response = await fetch(
+    `/api/events/${encodeURIComponent(eventId)}/registrations/${encodeURIComponent(registrationId)}`,
+    jsonRequest('PATCH', { status }),
+  )
+
+  if (!response.ok) throw await toApiError(response)
+
+  return (await response.json()) as Registration
 }

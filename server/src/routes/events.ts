@@ -8,6 +8,12 @@ import {
   updateEventSchema,
 } from '../schemas/events-schema.js'
 import * as eventsService from '../services/events-service.js'
+import {
+  createRegistrationSchema,
+  registrationIdParamsSchema,
+  updateRegistrationSchema,
+} from '../schemas/registrations-schema.js'
+import * as registrationsService from '../services/registrations-service.js'
 
 export const eventsRouter = Router()
 
@@ -23,10 +29,60 @@ eventsRouter.get('/', requireAuth, async (req, res) => {
   res.json(await eventsService.listEventsForHost(req.user!.id, query))
 })
 
+// All events across every host.
+eventsRouter.get('/all', requireAuth, async (req, res) => {
+  const query = listEventsQuerySchema.parse(req.query)
+
+  res.json(await eventsService.listAllEvents(query))
+})
+
 eventsRouter.get('/share/:shareToken', async (req, res) => {
   const { shareToken } = shareTokenParamsSchema.parse(req.params)
   const event = await eventsService.getEventByShareToken(shareToken)
   res.json(event)
+})
+
+// Register the signed-in user for an event.
+eventsRouter.post('/:id/registrations', requireAuth, async (req, res) => {
+  const { id } = eventIdParamsSchema.parse(req.params)
+  const input = createRegistrationSchema.parse(req.body)
+
+  const registration = await registrationsService.createRegistration(id, req.user!.id, input)
+
+  res.status(201).json(registration)
+})
+
+// Get the signed-in user's registration for an event.
+eventsRouter.get('/:id/registrations/me', requireAuth, async (req, res) => {
+  const { id } = eventIdParamsSchema.parse(req.params)
+
+  const registration = await registrationsService.getMyRegistration(id, req.user!.id)
+
+  res.json(registration)
+})
+
+// Organizer-only: list registrations for an event.
+eventsRouter.get('/:id/registrations', requireAuth, async (req, res) => {
+  const { id } = eventIdParamsSchema.parse(req.params)
+
+  const registrations = await registrationsService.listRegistrations(id, req.user!.id)
+
+  res.json(registrations)
+})
+
+// Organizer-only: accept or decline a registration.
+eventsRouter.patch('/:id/registrations/:registrationId', requireAuth, async (req, res) => {
+  const { id, registrationId } = registrationIdParamsSchema.parse(req.params)
+  const input = updateRegistrationSchema.parse(req.body)
+
+  const registration = await registrationsService.updateRegistration(
+    id,
+    registrationId,
+    req.user!.id,
+    input,
+  )
+
+  res.json(registration)
 })
 
 eventsRouter.get('/:id', async (req, res) => {
