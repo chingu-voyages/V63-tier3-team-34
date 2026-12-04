@@ -5,6 +5,7 @@ import type { Event, User } from '../db/schema.js'
 vi.mock('../db/events-repo.js', () => ({
   createEvent: vi.fn(),
   findEventById: vi.fn(),
+  findEventsByHostId: vi.fn(),
   findEventByShareToken: vi.fn(),
   updateEvent: vi.fn(),
   deleteEvent: vi.fn(),
@@ -14,8 +15,14 @@ vi.mock('../db/sessions-repo.js', () => ({
   findUserBySessionId: vi.fn(),
 }))
 
-const { createEvent, findEventById, findEventByShareToken, updateEvent, deleteEvent } =
-  await import('../db/events-repo.js')
+const {
+  createEvent,
+  findEventById,
+  findEventsByHostId,
+  findEventByShareToken,
+  updateEvent,
+  deleteEvent,
+} = await import('../db/events-repo.js')
 const { findUserBySessionId } = await import('../db/sessions-repo.js')
 const { app } = await import('../app.js')
 
@@ -54,6 +61,7 @@ const sample: Event = {
 beforeEach(() => {
   vi.mocked(createEvent).mockReset()
   vi.mocked(findEventById).mockReset()
+  vi.mocked(findEventsByHostId).mockReset()
   vi.mocked(findEventByShareToken).mockReset()
   vi.mocked(updateEvent).mockReset()
   vi.mocked(deleteEvent).mockReset()
@@ -306,6 +314,50 @@ describe('POST /api/events', () => {
     })
     expect(res.status).toBe(400)
     expect(res.body.details).toContain('endsAt must be after startsAt')
+  })
+})
+
+describe('GET /api/events', () => {
+  it('rejects a request without a session cookie', async () => {
+    const res = await request(app).get('/api/events')
+    expect(res.status).toBe(401)
+    expect(res.body).toEqual({ error: 'Authentication required' })
+    expect(findEventsByHostId).not.toHaveBeenCalled()
+  })
+
+  it('returns the events the logged-in user hosts', async () => {
+    const later: Event = {
+      ...sample,
+      id: '2f0c6a55-0a4e-4f0b-9a3e-6d1b8a7c5e21',
+      title: 'Retro',
+      startsAt: new Date('2026-12-15T18:00:00Z'),
+    }
+    vi.mocked(findEventsByHostId).mockResolvedValue([sample, later])
+    const res = await request(app).get('/api/events').set('Cookie', sessionCookie)
+    expect(res.status).toBe(200)
+    expect(res.body.events.map((event: { id: string }) => event.id)).toEqual([sample.id, later.id])
+    expect(res.body.events[0]).toMatchObject({
+      title: 'Kickoff',
+      hostId: host.id,
+      shareToken: sample.shareToken,
+      startsAt: '2026-12-01T18:00:00.000Z',
+    })
+    expect(findEventsByHostId).toHaveBeenCalledWith(host.id)
+  })
+
+  it('ignores a hostId in the query string', async () => {
+    vi.mocked(findEventsByHostId).mockResolvedValue([])
+    await request(app)
+      .get('/api/events?hostId=11111111-1111-4111-8111-111111111111')
+      .set('Cookie', sessionCookie)
+    expect(findEventsByHostId).toHaveBeenCalledExactlyOnceWith(host.id)
+  })
+
+  it('returns an empty list for a user with no events', async () => {
+    vi.mocked(findEventsByHostId).mockResolvedValue([])
+    const res = await request(app).get('/api/events').set('Cookie', sessionCookie)
+    expect(res.status).toBe(200)
+    expect(res.body).toEqual({ events: [] })
   })
 })
 

@@ -21,6 +21,7 @@ If you are an AI assistant reading this: treat it as the complete API. Do not us
 | `GET`    | `/api/auth/me`                              | Get the logged-in user, if any     | `200` + user                 |
 | `POST`   | `/api/auth/logout`                          | Log out                            | `204`, no body               |
 | `POST`   | `/api/events`                               | Create an event (login needed)     | `201` + event                |
+| `GET`    | `/api/events`                               | List the logged-in user's events   | `200` + events               |
 | `GET`    | `/api/events/:id`                           | Get one event by its id            | `200` + event                |
 | `GET`    | `/api/events/share/:shareToken`             | Get one event by its share code    | `200` + event                |
 | `PATCH`  | `/api/events/:id`                           | Change an event (host only)        | `200` + event                |
@@ -36,7 +37,8 @@ Things that do **not** exist:
 - No email/password login, no sign-up form and no "forgot password". An account is created the first time someone logs in with GitHub.
 - No Google login (or any provider other than GitHub) yet.
 - No endpoint to edit or delete a user, and none to list or search users.
-- No endpoint lists all events. `GET /api/events` returns `404`.
+- No endpoint lists everyone's events, other users' events or public events. `GET /api/events` returns only the events the logged-in user hosts.
+- No endpoint lists the events a logged-in user is invited to.
 - No `PUT`. Updates use `PATCH`.
 - No pagination, search, filtering or sorting.
 - No image upload. An event stores a link to an image (`imageUrl`), not the image file.
@@ -270,6 +272,18 @@ export interface InvitationWithEvent {
 }
 ```
 
+## Sample data
+
+In development the server gives every user who hosts no events a set of 20 sample events, so the dashboard has something to show. It does this when the server starts and when a user logs in, so a new login already has them.
+
+- The events belong to the logged-in user (`hostId` is their id), so they can be changed and deleted like any other event.
+- Dates are relative to the day the events were created: 5 are in the past, 2 are ongoing and 13 are upcoming at that moment.
+- 7 of the events have the same 5 guests invited: 3 accepted, 1 declined, 1 pending.
+- A user who deletes all of their events gets the samples again at the next login or server restart.
+- Set `SEED_SAMPLE_DATA=false` (in `server/.env`) to switch this off, for example to see an empty dashboard. Outside development it is off unless `SEED_SAMPLE_DATA=true` is set.
+
+The data is defined in `src/db/sample-events.ts`.
+
 ## Rules for input fields
 
 These apply to both `POST` and `PATCH` on events.
@@ -452,6 +466,24 @@ Errors: `401` if nobody is logged in (checked before the body is validated), `40
   ]
 }
 ```
+
+### `GET /api/events`
+
+Returns the events the logged-in user hosts (`hostId` is their user id), earliest `startsAt` first. **Needs a login.** Events the user is only invited to are not in the list.
+
+- No request body and no query parameters. There is no paging, search or filtering: filter and sort on the client.
+
+Response `200`:
+
+```json
+{ "events": [] }
+```
+
+`events` is an array of event objects; it is empty when the user has no events. The event object has no status field: an event is upcoming when `startsAt` is in the future, past when `endsAt` is in the past, and ongoing in between.
+
+In development the list is not empty for long: see [Sample data](#sample-data).
+
+Errors: `401` if nobody is logged in.
 
 ### `GET /api/events/:id`
 

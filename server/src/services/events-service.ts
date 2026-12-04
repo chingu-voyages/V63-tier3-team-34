@@ -9,6 +9,11 @@ export async function createEvent(input: CreateEventInput, hostId: string): Prom
   return eventsRepo.createEvent({ ...input, hostId })
 }
 
+/** The events the user hosts. Events they are only invited to are not included. */
+export async function listEventsForHost(userId: string): Promise<Event[]> {
+  return eventsRepo.findEventsByHostId(userId)
+}
+
 export async function getEventById(id: string): Promise<Event> {
   const event = await eventsRepo.findEventById(id)
   if (!event) throw eventNotFound()

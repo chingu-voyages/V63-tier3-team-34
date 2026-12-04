@@ -16,6 +16,12 @@ eventsRouter.post('/', requireAuth, async (req, res) => {
   res.status(201).json(event)
 })
 
+// Only the logged-in user's own events: there is no list of everyone's events.
+eventsRouter.get('/', requireAuth, async (req, res) => {
+  const events = await eventsService.listEventsForHost(req.user!.id)
+  res.json({ events })
+})
+
 eventsRouter.get('/share/:shareToken', async (req, res) => {
   const { shareToken } = shareTokenParamsSchema.parse(req.params)
   const event = await eventsService.getEventByShareToken(shareToken)

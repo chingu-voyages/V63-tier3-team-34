@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm'
+import { asc, eq } from 'drizzle-orm'
 import { db } from './index.js'
 import { events, type Event, type NewEvent } from './schema.js'
 
@@ -14,6 +14,15 @@ export async function createEvent(data: NewEvent): Promise<Event> {
 export async function findEventById(id: string): Promise<Event | undefined> {
   const [event] = await db.select().from(events).where(eq(events.id, id)).limit(1)
   return event
+}
+
+/** The events a user hosts, earliest start first. */
+export async function findEventsByHostId(hostId: string): Promise<Event[]> {
+  return db
+    .select()
+    .from(events)
+    .where(eq(events.hostId, hostId))
+    .orderBy(asc(events.startsAt), asc(events.createdAt))
 }
 
 export async function findEventByShareToken(shareToken: string): Promise<Event | undefined> {
