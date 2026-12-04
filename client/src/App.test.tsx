@@ -86,7 +86,7 @@ function listEvents(events: ApiEvent[], query: URLSearchParams): EventList {
 
 /**
  * Stands in for the server: answers /api/auth/me with `user`, lists `events` on /api/events,
- * and accepts a logout.
+ * returns one of them on /api/events/:id, and accepts a logout.
  */
 function stubServer(user: typeof ada | null, events: ApiEvent[] = []) {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
@@ -94,6 +94,12 @@ function stubServer(user: typeof ada | null, events: ApiEvent[] = []) {
     if (url.startsWith('/api/events?')) {
       if (!user) return new Response(null, { status: 401 })
       return Response.json(listEvents(events, new URLSearchParams(url.split('?')[1])))
+    }
+    if (url.startsWith('/api/events/')) {
+      const event = events.find((item) => item.id === url.slice('/api/events/'.length))
+      return event
+        ? Response.json(event)
+        : Response.json({ error: 'Event not found' }, { status: 404 })
     }
     if (url === '/api/auth/logout' && init?.method === 'POST') {
       return new Response(null, { status: 204 })
@@ -248,14 +254,105 @@ describe('App', () => {
     expect(await screen.findByRole('heading', { name: 'Meetup 12' })).toBeTruthy()
   })
 
-  it('opens the details of an event from the API', async () => {
-    stubServer(ada, [gala])
+  it('loads the details of an event from the API when it is opened', async () => {
+    const events = [{ ...gala }]
+    const fetchMock = stubServer(ada, events)
     window.history.replaceState({}, '', '/eventdashboard')
     render(<App />)
+    const card = await screen.findByRole('heading', { name: 'Annual Holiday Gala' })
+    // Changed on the server after the list was loaded: the details page must not show the old text.
+    events[0] = { ...gala, description: 'Now with fireworks.', maxGuests: 45 }
+    fireEvent.click(card)
+
+    const loading = screen.getByRole('status', { name: 'Loading the event' })
+    expect(loading.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0)
+    expect(screen.queryByText('Dinner, awards and dancing.')).toBeNull()
+
+    expect(await screen.findByText('Now with fireworks.')).toBeTruthy()
+    expect(fetchMock).toHaveBeenLastCalledWith(`/api/events/${gala.id}`)
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.getByRole('heading', { level: 1, name: 'Annual Holiday Gala' })).toBeTruthy()
+    expect(screen.getByText('45 Guests')).toBeTruthy()
+    expect(screen.getByText('Dec 05, 2999')).toBeTruthy()
+    expect(screen.getByText('7:00 PM')).toBeTruthy()
+    expect(screen.getByText('$50')).toBeTruthy()
+
+    // Back in the list, the card has the fresh data too, without asking for the list again.
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Events' }))
+    expect(screen.getByText('Capacity: 45')).toBeTruthy()
+    expect(fetchMock.mock.calls.filter(([url]) => url.startsWith('/api/events?'))).toHaveLength(1)
+  })
+
+  it('asks for the details again every time an event is opened', async () => {
+    const fetchMock = stubServer(ada, [gala])
+    window.history.replaceState({}, '', '/eventdashboard')
+    render(<App />)
+    const details = () => fetchMock.mock.calls.filter(([url]) => url === `/api/events/${gala.id}`)
+
     fireEvent.click(await screen.findByRole('heading', { name: 'Annual Holiday Gala' }))
-    expect(screen.getByRole('button', { name: 'Back to Events' })).toBeTruthy()
+    await screen.findByText('Dinner, awards and dancing.')
+    // Going to the edit form and back shows the same details without loading them again.
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Event' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(screen.getByText('Dinner, awards and dancing.')).toBeTruthy()
-    expect(screen.getByText('30 Guests')).toBeTruthy()
+    expect(details()).toHaveLength(1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Events' }))
+    fireEvent.click(screen.getByRole('heading', { name: 'Annual Holiday Gala' }))
+    expect(screen.getByRole('status', { name: 'Loading the event' })).toBeTruthy()
+    await screen.findByText('Dinner, awards and dancing.')
+    expect(details()).toHaveLength(2)
+  })
+
+  it('can be left while the details are still loading', async () => {
+    const fetchMock = stubServer(ada, [gala])
+    window.history.replaceState({}, '', '/eventdashboard')
+    render(<App />)
+    const card = await screen.findByRole('heading', { name: 'Annual Holiday Gala' })
+    fetchMock.mockImplementationOnce(() => new Promise<Response>(() => {}))
+    fireEvent.click(card)
+    expect(screen.getByRole('status', { name: 'Loading the event' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Events' }))
+    expect(screen.getByRole('heading', { name: 'All Events' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Annual Holiday Gala' })).toBeTruthy()
+  })
+
+  it('offers to try again when the details cannot be loaded', async () => {
+    const fetchMock = stubServer(ada, [gala])
+    window.history.replaceState({}, '', '/eventdashboard')
+    render(<App />)
+    const card = await screen.findByRole('heading', { name: 'Annual Holiday Gala' })
+    fetchMock.mockImplementationOnce(async () => new Response(null, { status: 500 }))
+    fireEvent.click(card)
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByRole('heading', { name: 'Could not load this event' })).toBeTruthy()
+    expect(screen.queryByText('Dinner, awards and dancing.')).toBeNull()
+
+    fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
+    expect(screen.getByRole('status', { name: 'Loading the event' })).toBeTruthy()
+    expect(await screen.findByText('Dinner, awards and dancing.')).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('says so when the event was deleted in the meantime and reloads the list', async () => {
+    const events = [gala, springGala]
+    const fetchMock = stubServer(ada, events)
+    window.history.replaceState({}, '', '/eventdashboard')
+    render(<App />)
+    const card = await screen.findByRole('heading', { name: 'Annual Holiday Gala' })
+    events.shift()
+    fireEvent.click(card)
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByRole('heading', { name: 'This event no longer exists' })).toBeTruthy()
+    expect(within(alert).queryByRole('button', { name: 'Try again' })).toBeNull()
+
+    fireEvent.click(within(alert).getByRole('button', { name: 'Back to Events' }))
+    expect(await screen.findByRole('heading', { name: 'Spring Gala' })).toBeTruthy()
+    await waitFor(() =>
+      expect(screen.queryByRole('heading', { name: 'Annual Holiday Gala' })).toBeNull(),
+    )
+    expect(fetchMock.mock.calls.filter(([url]) => url.startsWith('/api/events?'))).toHaveLength(2)
+    expect(screen.getByRole('button', { name: /Total Events/ }).textContent).toBe('1Total Events')
   })
 
   it('says so when the user has no events yet', async () => {

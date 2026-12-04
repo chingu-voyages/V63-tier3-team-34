@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { eventStatus, fetchMyEvents, toDashboardEvent, type ApiEvent } from './events'
+import { eventStatus, fetchEvent, fetchMyEvents, toDashboardEvent, type ApiEvent } from './events'
 
 // Built from local-time parts, so the expected dates and times hold in any timezone.
 const local = (...parts: [number, number, number, number?, number?]) =>
@@ -114,5 +114,32 @@ describe('toDashboardEvent', () => {
       location: '',
       image: '/event_pic.avif',
     })
+  })
+})
+
+describe('fetchEvent', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('returns the event with that id', async () => {
+    const fetchMock = vi.fn(async () => Response.json(apiEvent))
+    vi.stubGlobal('fetch', fetchMock)
+    expect(await fetchEvent(apiEvent.id)).toEqual(apiEvent)
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(`/api/events/${apiEvent.id}`)
+  })
+
+  it('returns null when no event has that id', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ error: 'Event not found' }, { status: 404 })),
+    )
+    expect(await fetchEvent(apiEvent.id)).toBeNull()
+  })
+
+  it('rejects when the server answers with another error', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(null, { status: 500 })),
+    )
+    await expect(fetchEvent(apiEvent.id)).rejects.toThrow('responded 500')
   })
 })

@@ -27,12 +27,18 @@ import CreateEvent from './CreateEvent'
 import type { EventData } from './CreateEvent'
 import type { InvitedGuest } from './CreateEvent'
 import type { Attendee } from '../../types/event'
-import EventDetails from './EventDetails'
+import EventDetails, { EventDetailsSkeleton } from './EventDetails'
 import MyInvitations from './Invitations'
 import type { Event, InvitationResponse } from '../../types/event'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { useAuth, type User } from '@/lib/auth'
-import { fetchMyEvents, toDashboardEvent, type ApiEventStatus, type EventList } from '@/lib/events'
+import {
+  fetchEvent,
+  fetchMyEvents,
+  toDashboardEvent,
+  type ApiEventStatus,
+  type EventList,
+} from '@/lib/events'
 
 type EventFilter = 'All' | 'Upcoming' | 'Ongoing' | 'Past'
 
@@ -70,6 +76,13 @@ export default function EventsDashboard({ account }: { account: User }) {
   const [loadAttempt, setLoadAttempt] = useState(0)
 
   const [selectedEvent, setSelectedEvent] = useState<Event | null>(null)
+  // The details page reads its event from GET /api/events/:id every time it is opened.
+  // `detailsOpened` counts the times it was opened (or retried), `detailsLoaded` is the answer.
+  const [detailsOpened, setDetailsOpened] = useState(0)
+  const [detailsLoaded, setDetailsLoaded] = useState<{
+    key: string
+    result: 'ready' | 'missing' | 'failed'
+  } | null>(null)
   // `search` is what is typed; `searchQuery` follows it after a pause and is what is asked for.
   const [search, setSearch] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
@@ -143,6 +156,52 @@ export default function EventsDashboard({ account }: { account: User }) {
   }, [search, searchQuery])
 
   const retryLoadingEvents = () => setLoadAttempt((attempt) => attempt + 1)
+
+  // As with the list above: the details are loading until an answer for this key has arrived.
+  const selectedEventId = selectedEvent?.id
+  const detailsKey = `${selectedEventId}|${detailsOpened}`
+  const detailsState = detailsLoaded?.key !== detailsKey ? 'loading' : detailsLoaded.result
+
+  useEffect(() => {
+    if (!selectedEventId) return
+    let cancelled = false
+    fetchEvent(selectedEventId)
+      .then((fresh) => {
+        if (cancelled) return
+        if (!fresh) {
+          setDetailsLoaded({ key: detailsKey, result: 'missing' })
+          return
+        }
+        const event = toDashboardEvent(fresh)
+        // Attendees are local data that the API does not return, so they are carried over.
+        setSelectedEvent((current) =>
+          current?.id === event.id ? { ...event, attendees: current.attendees } : current,
+        )
+        setEvents((list) =>
+          list.map((item) =>
+            item.id === event.id ? { ...event, attendees: item.attendees } : item,
+          ),
+        )
+        setDetailsLoaded({ key: detailsKey, result: 'ready' })
+      })
+      .catch(() => {
+        if (!cancelled) setDetailsLoaded({ key: detailsKey, result: 'failed' })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [selectedEventId, detailsKey])
+
+  const openEventDetails = (event: Event) => {
+    setSelectedEvent(event)
+    setSelection('Event Details')
+    setDetailsOpened((opened) => opened + 1)
+  }
+
+  const closeEventDetails = () => {
+    setSelectedEvent(null)
+    setSelection('Dashboard')
+  }
 
   const handleLogout = async () => {
     // The dashboard is for signed-in users only, so logging out leaves it.
@@ -679,10 +738,7 @@ export default function EventsDashboard({ account }: { account: User }) {
                   {events.map((event) => (
                     <div
                       key={event.id}
-                      onClick={() => {
-                        setSelectedEvent(event)
-                        setSelection('Event Details')
-                      }}
+                      onClick={() => openEventDetails(event)}
                       className="cursor-pointer transition duration-200 hover:-translate-y-1"
                     >
                       <EventCard event={event} />
@@ -768,14 +824,66 @@ export default function EventsDashboard({ account }: { account: User }) {
             events={invitedEvents}
             userId={user.id}
             onResponseChange={handleInvitationResponse}
-            onViewEvent={(event) => {
-              setSelectedEvent(event)
-              setSelection('Event Details')
-            }}
+            onViewEvent={openEventDetails}
           />
         )}
         {/* Event Details */}
-        {selection === 'Event Details' && selectedEvent && (
+        {selection === 'Event Details' && selectedEvent && detailsState === 'loading' && (
+          <EventDetailsSkeleton onBack={closeEventDetails} />
+        )}
+        {selection === 'Event Details' && selectedEvent && detailsState === 'missing' && (
+          <div
+            role="alert"
+            className="mx-auto w-full max-w-5xl rounded-2xl border border-dashed border-red-200 bg-white p-10 text-center"
+          >
+            <h2 className="font-semibold text-slate-700">This event no longer exists</h2>
+
+            <p className="mt-1 text-sm text-slate-500">It may have been deleted.</p>
+
+            <button
+              type="button"
+              onClick={() => {
+                closeEventDetails()
+                // The list still shows the event, so it is loaded again.
+                retryLoadingEvents()
+              }}
+              className="mt-4 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-700"
+            >
+              Back to Events
+            </button>
+          </div>
+        )}
+        {selection === 'Event Details' && selectedEvent && detailsState === 'failed' && (
+          <div
+            role="alert"
+            className="mx-auto w-full max-w-5xl rounded-2xl border border-dashed border-red-200 bg-white p-10 text-center"
+          >
+            <h2 className="font-semibold text-slate-700">Could not load this event</h2>
+
+            <p className="mt-1 text-sm text-slate-500">
+              Check that the server is running, then try again.
+            </p>
+
+            <div className="mt-4 flex justify-center gap-3">
+              <button
+                type="button"
+                onClick={closeEventDetails}
+                className="rounded-lg border border-indigo-100 bg-white px-4 py-2 text-sm font-semibold text-slate-600 transition hover:bg-indigo-50"
+              >
+                Back to Events
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setDetailsOpened((opened) => opened + 1)}
+                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-700"
+              >
+                Try again
+              </button>
+            </div>
+          </div>
+        )}
+        {selection === 'Event Details' && selectedEvent && detailsState === 'ready' && (
           <EventDetails
             event={{
               ...selectedEvent,
@@ -786,10 +894,7 @@ export default function EventsDashboard({ account }: { account: User }) {
               maxGuests: selectedEvent.maxGuests ?? undefined,
             }}
             onEdit={() => setSelection('Edit Event')}
-            onBack={() => {
-              setSelectedEvent(null)
-              setSelection('Dashboard')
-            }}
+            onBack={closeEventDetails}
 
             availableUsers={availableUsers}
             onInviteAttendees={handleInviteAttendees}

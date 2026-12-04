@@ -57,6 +57,17 @@ export async function fetchMyEvents(query: EventListQuery): Promise<EventList> {
   return (await response.json()) as EventList
 }
 
+/**
+ * One event by its id, fresh from the server. Resolves to `null` when no event has that id (any
+ * more) and rejects when the request fails for another reason.
+ */
+export async function fetchEvent(id: string): Promise<ApiEvent | null> {
+  const response = await fetch(`/api/events/${encodeURIComponent(id)}`)
+  if (response.status === 404) return null
+  if (!response.ok) throw new Error(`GET /api/events/${id} responded ${response.status}`)
+  return (await response.json()) as ApiEvent
+}
+
 // Shown for an event that has no picture of its own.
 const FALLBACK_IMAGE = '/event_pic.avif'
 

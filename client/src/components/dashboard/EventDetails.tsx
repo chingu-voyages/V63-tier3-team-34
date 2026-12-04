@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 
 import type { Attendee } from '../../types/event'
+import { Skeleton } from '@/components/ui/skeleton'
 import type { EventData, InvitedGuest } from './CreateEvent'
 
 interface EventDetailsProps {
@@ -679,6 +680,81 @@ export default function EventDetails({
             </div>
           </div>
         )}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * A placeholder with the layout of `EventDetails`, shown while the event is being loaded. The
+ * back button works, so the page can be left without waiting.
+ */
+export function EventDetailsSkeleton({ onBack }: { onBack: () => void }) {
+  return (
+    <div className="mx-auto w-full max-w-5xl">
+      <button
+        onClick={onBack}
+        className="mb-5 flex items-center gap-2 text-sm font-semibold text-slate-500 transition hover:text-indigo-600"
+      >
+        <ArrowLeft size={18} />
+        Back to Events
+      </button>
+
+      <div
+        role="status"
+        aria-label="Loading the event"
+        className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-lg shadow-slate-200/50"
+      >
+        {/* Image */}
+        <Skeleton className="h-64 rounded-none sm:h-80" />
+
+        {/* Header: type, title, subtitle and the edit button */}
+        <div className="flex flex-col gap-4 border-b border-slate-100 p-6 sm:flex-row sm:items-center sm:justify-between sm:p-8">
+          <div className="flex-1">
+            <Skeleton className="h-3 w-24" />
+            <Skeleton className="mt-3 h-8 w-2/3" />
+            <Skeleton className="mt-3 h-4 w-48" />
+          </div>
+
+          <Skeleton className="h-11 w-32 shrink-0 rounded-lg" />
+        </div>
+
+        {/* Information tiles */}
+        <div className="grid grid-cols-1 gap-5 p-6 sm:grid-cols-2 sm:p-8">
+          {Array.from({ length: 6 }, (_, index) => (
+            <div
+              key={index}
+              className="flex gap-4 rounded-xl border border-slate-100 bg-slate-50 p-5"
+            >
+              <Skeleton className="h-11 w-11 shrink-0 rounded-lg bg-indigo-100" />
+
+              <div className="flex-1">
+                <Skeleton className="h-3 w-20 bg-indigo-100" />
+                <Skeleton className="mt-2.5 h-4 w-36 bg-indigo-100" />
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Description */}
+        <div className="border-t border-slate-100 p-6 sm:p-8">
+          <Skeleton className="h-6 w-40" />
+          <Skeleton className="mt-5 h-4 w-full" />
+          <Skeleton className="mt-3 h-4 w-11/12" />
+          <Skeleton className="mt-3 h-4 w-3/5" />
+        </div>
+
+        {/* Attendees */}
+        <div className="border-t border-slate-100 p-6 sm:p-8">
+          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+            <div className="flex-1">
+              <Skeleton className="h-6 w-28" />
+              <Skeleton className="mt-3 h-4 w-80 max-w-full" />
+            </div>
+
+            <Skeleton className="h-10 w-40 shrink-0 rounded-lg" />
+          </div>
+        </div>
       </div>
     </div>
   )
