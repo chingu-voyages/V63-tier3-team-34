@@ -426,12 +426,46 @@ describe('App', () => {
       },
     })
 
-    // Back on the list, which was loaded again and now has the event and counts it.
+    // The new event's own page is what comes next, at once and without a loading placeholder,
+    // so the event does not have to be looked for in the list.
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(screen.getByRole('heading', { level: 1, name: 'Launch Party' })).toBeTruthy()
+    expect(screen.queryByRole('status', { name: 'Loading the event' })).toBeNull()
+    expect(screen.getByText('Drinks and demos.')).toBeTruthy()
+    expect(screen.getByText('40 Guests')).toBeTruthy()
+    expect(screen.getByText('$12.5')).toBeTruthy()
+
+    // Back on the list, which was loaded again and now has the event and counts it.
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Events' }))
     const card = (await screen.findByRole('heading', { name: 'Launch Party' })).parentElement!
     expect(within(card).getByText('Mar 04, 2999')).toBeTruthy()
     expect(within(card).getByText('Capacity: 40')).toBeTruthy()
     expect(screen.getByRole('button', { name: /Total Events/ }).textContent).toBe('1Total Events')
+  })
+
+  it('lists every event under My Events, without the status cards', async () => {
+    const fetchMock = stubServer(ada, [springGala, gala])
+    window.history.replaceState({}, '', '/eventdashboard')
+    render(<App />)
+    await screen.findByRole('heading', { name: 'Annual Holiday Gala' })
+    // A status picked on the dashboard does not carry over: My Events has no cards to undo it.
+    fireEvent.click(screen.getByRole('button', { name: /Completed/ }))
+    await screen.findByRole('heading', { name: 'Completed Events' })
+
+    fireEvent.click(screen.getByText('My Events'))
+    expect(screen.getByRole('heading', { level: 2, name: 'My Events' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'Annual Holiday Gala' })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Spring Gala' })).toBeTruthy()
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/events?page=1&pageSize=12')
+    expect(screen.queryByRole('button', { name: /Total Events/ })).toBeNull()
+    expect(screen.getByPlaceholderText('Search events...')).toBeTruthy()
+
+    // An event opened from here goes back to here.
+    fireEvent.click(screen.getByRole('heading', { name: 'Spring Gala' }))
+    await screen.findByRole('heading', { level: 1, name: 'Spring Gala' })
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Events' }))
+    expect(screen.getByRole('heading', { level: 2, name: 'My Events' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Total Events/ })).toBeNull()
   })
 
   it('keeps the form open and says why when the server refuses an event', async () => {

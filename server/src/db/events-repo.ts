@@ -1,4 +1,4 @@
-import { and, asc, count, eq, gt, ilike, lte, sql, type SQL } from 'drizzle-orm'
+import { and, asc, count, desc, eq, gt, ilike, lte, sql, type SQL } from 'drizzle-orm'
 import type { EventStatus } from '../schemas/events-schema.js'
 import { db } from './index.js'
 import { events, type Event, type NewEvent } from './schema.js'
@@ -43,8 +43,11 @@ function statusCondition(status: EventStatus, now: Date): SQL {
 const escapeLike = (text: string): string => text.replace(/[\\%_]/g, '\\$&')
 
 /**
- * One page of the events a user hosts, earliest start first, and how many events match the
- * filter in total.
+ * One page of the events a user hosts, and how many events match the filter in total.
+ *
+ * What is happening now or next comes first: ongoing and upcoming events in the order they
+ * start, then past events from the most recent back. Plain date order would open the list on
+ * the oldest past events and push a newly created one pages away.
  */
 export async function findEventsPageByHostId(
   hostId: string,
@@ -58,14 +61,23 @@ export async function findEventsPageByHostId(
     filter.search ? ilike(events.title, `%${escapeLike(filter.search)}%`) : undefined,
   )
 
+  const isPast = statusCondition('past', now)
   const [rows, [matching]] = await Promise.all([
     db
       .select()
       .from(events)
       .where(where)
-      // The id settles the order of events that start at the same moment, so that an event
-      // cannot show up on two pages or on none.
-      .orderBy(asc(events.startsAt), asc(events.id))
+      .orderBy(
+        // false sorts before true: events that are not over yet, then past ones.
+        asc(isPast),
+        // Among the first group, the soonest start first. Past events all get null here...
+        asc(sql`case when ${isPast} then null else ${events.startsAt} end`),
+        // ...so this decides their order: the most recent first.
+        desc(events.startsAt),
+        // The id settles the order of events that start at the same moment, so that an event
+        // cannot show up on two pages or on none.
+        asc(events.id),
+      )
       .limit(page.limit)
       .offset(page.offset),
     db.select({ total: count() }).from(events).where(where),

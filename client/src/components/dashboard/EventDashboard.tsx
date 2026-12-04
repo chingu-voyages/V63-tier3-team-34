@@ -83,6 +83,7 @@ export default function EventsDashboard({ account }: { account: User }) {
   // The details page reads its event from GET /api/events/:id every time it is opened.
   // `detailsOpened` counts the times it was opened (or retried), `detailsLoaded` is the answer.
   const [detailsOpened, setDetailsOpened] = useState(0)
+  const [detailsFrom, setDetailsFrom] = useState<'Dashboard' | 'My Events'>('Dashboard')
   const [detailsLoaded, setDetailsLoaded] = useState<{
     key: string
     result: 'ready' | 'missing' | 'failed'
@@ -198,13 +199,15 @@ export default function EventsDashboard({ account }: { account: User }) {
 
   const openEventDetails = (event: Event) => {
     setSelectedEvent(event)
+    // "Back to Events" returns to the list the event was opened from.
+    setDetailsFrom(selection === 'My Events' ? 'My Events' : 'Dashboard')
     setSelection('Event Details')
     setDetailsOpened((opened) => opened + 1)
   }
 
   const closeEventDetails = () => {
     setSelectedEvent(null)
-    setSelection('Dashboard')
+    setSelection(detailsFrom)
   }
 
   const handleLogout = async () => {
@@ -223,8 +226,17 @@ export default function EventsDashboard({ account }: { account: User }) {
   }
 
   const handleCreate = async (form: EventData) => {
-    await createEvent(toEventInput(form))
-    showSavedEvents()
+    const created = toDashboardEvent(await createEvent(toEventInput(form)))
+    // Straight to the new event's page: in the list it sits wherever its date puts it, which
+    // can be pages away, and "I saved it, where is it?" should not need a search.
+    const opened = detailsOpened + 1
+    setSelectedEvent(created)
+    setDetailsFrom('Dashboard')
+    setSelection('Event Details')
+    setDetailsOpened(opened)
+    // The server just returned the event, so its page is shown at once instead of a skeleton.
+    setDetailsLoaded({ key: `${created.id}|${opened}`, result: 'ready' })
+    retryLoadingEvents()
     setShowSuccessModal(true)
   }
 
@@ -465,6 +477,10 @@ export default function EventsDashboard({ account }: { account: User }) {
             }`}
             onClick={() => {
               setSelection('My Events')
+              // This page has no status cards to show or change a filter with, so it lists
+              // everything from the first page.
+              setStatusFilter('All')
+              setCurrentPage(1)
             }}
           >
             <Calendar size={19} />
@@ -624,80 +640,88 @@ export default function EventsDashboard({ account }: { account: User }) {
           ) : null} */}
         </section>
 
-        {selection === 'Dashboard' ? (
+        {/* "Dashboard" and "My Events" both list the user's events; only the first has the
+            status cards above the list. */}
+        {selection === 'Dashboard' || selection === 'My Events' ? (
           <div>
             {/* Statistics */}
-            <section className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-              <StatCard
-                title="Total Events"
-                value={counts?.all}
-                loading={countsLoading}
-                icon={<CalendarDays size={23} />}
-                color="bg-purple-100"
-                iconColor="text-purple-700"
-                onClick={() => {
-                  setStatusFilter('All')
-                  setCurrentPage(1)
-                }}
-                isActive={statusFilter === 'All'}
-              />
+            {selection === 'Dashboard' && (
+              <section className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                <StatCard
+                  title="Total Events"
+                  value={counts?.all}
+                  loading={countsLoading}
+                  icon={<CalendarDays size={23} />}
+                  color="bg-purple-100"
+                  iconColor="text-purple-700"
+                  onClick={() => {
+                    setStatusFilter('All')
+                    setCurrentPage(1)
+                  }}
+                  isActive={statusFilter === 'All'}
+                />
 
-              <StatCard
-                title="Upcoming"
-                value={counts?.upcoming}
-                loading={countsLoading}
-                icon={<CheckCircle2 size={23} />}
-                color="bg-green-100"
-                iconColor="text-green-600"
-                onClick={() => {
-                  setStatusFilter('Upcoming')
-                  setCurrentPage(1)
-                }}
-                isActive={statusFilter === 'Upcoming'}
-              />
+                <StatCard
+                  title="Upcoming"
+                  value={counts?.upcoming}
+                  loading={countsLoading}
+                  icon={<CheckCircle2 size={23} />}
+                  color="bg-green-100"
+                  iconColor="text-green-600"
+                  onClick={() => {
+                    setStatusFilter('Upcoming')
+                    setCurrentPage(1)
+                  }}
+                  isActive={statusFilter === 'Upcoming'}
+                />
 
-              <StatCard
-                title="Ongoing"
-                value={counts?.ongoing}
-                loading={countsLoading}
-                icon={<PlayCircle size={23} />}
-                color="bg-blue-100"
-                iconColor="text-blue-600"
-                onClick={() => {
-                  setStatusFilter('Ongoing')
-                  setCurrentPage(1)
-                }}
-                isActive={statusFilter === 'Ongoing'}
-              />
+                <StatCard
+                  title="Ongoing"
+                  value={counts?.ongoing}
+                  loading={countsLoading}
+                  icon={<PlayCircle size={23} />}
+                  color="bg-blue-100"
+                  iconColor="text-blue-600"
+                  onClick={() => {
+                    setStatusFilter('Ongoing')
+                    setCurrentPage(1)
+                  }}
+                  isActive={statusFilter === 'Ongoing'}
+                />
 
-              <StatCard
-                title="Completed"
-                value={counts?.past}
-                loading={countsLoading}
-                icon={<CheckCircle2 size={23} />}
-                color="bg-slate-200"
-                iconColor="text-slate-600"
-                onClick={() => {
-                  setStatusFilter('Past')
-                  setCurrentPage(1)
-                }}
-                isActive={statusFilter === 'Past'}
-              />
-            </section>
+                <StatCard
+                  title="Completed"
+                  value={counts?.past}
+                  loading={countsLoading}
+                  icon={<CheckCircle2 size={23} />}
+                  color="bg-slate-200"
+                  iconColor="text-slate-600"
+                  onClick={() => {
+                    setStatusFilter('Past')
+                    setCurrentPage(1)
+                  }}
+                  isActive={statusFilter === 'Past'}
+                />
+              </section>
+            )}
 
             {/* Upcoming events heading */}
             <section>
               <div className="mb-4 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <h2 className="text-xl font-extrabold tracking-tight">
-                    {statusFilter === 'All'
-                      ? 'All Events'
-                      : statusFilter === 'Past'
-                        ? 'Completed Events'
-                        : `${statusFilter} Events`}
+                    {selection === 'My Events'
+                      ? 'My Events'
+                      : statusFilter === 'All'
+                        ? 'All Events'
+                        : statusFilter === 'Past'
+                          ? 'Completed Events'
+                          : `${statusFilter} Events`}
                   </h2>
                   <p className="mt-1 text-sm text-slate-500">
-                    Keep track of what's happening next.
+                    {selection === 'My Events'
+                      ? 'Every event you host, starting with what is on now and next.'
+                      : "Keep track of what's happening next."}
                   </p>
                 </div>
 

@@ -40,7 +40,7 @@ Things that do **not** exist:
 - No endpoint lists everyone's events, other users' events or public events. `GET /api/events` returns only the events the logged-in user hosts.
 - No endpoint lists the events a logged-in user is invited to.
 - No `PUT`. Updates use `PATCH`.
-- No paging, search or filtering anywhere except `GET /api/events`, and no choice of sort order there: the list is always earliest start first.
+- No paging, search or filtering anywhere except `GET /api/events`, and no choice of sort order there: see [`GET /api/events`](#get-apievents) for the order.
 - No image upload. An event stores a link to an image (`imageUrl`), not the image file.
 - No `guestEmails` on an event. Guests are invited through the invitations endpoints; a `guestEmails` field sent when creating or changing an event is ignored.
 - No invitation emails: inviting a guest only stores the invitation. The host has to pass on the guest's link.
@@ -473,7 +473,9 @@ Errors: `401` if nobody is logged in (checked before the body is validated), `40
 
 ### `GET /api/events`
 
-Returns one page of the events the logged-in user hosts (`hostId` is their user id), earliest `startsAt` first. **Needs a login.** Events the user is only invited to are not in the list.
+Returns one page of the events the logged-in user hosts (`hostId` is their user id). **Needs a login.** Events the user is only invited to are not in the list.
+
+**Order.** What is happening now or next comes first: ongoing and upcoming events by `startsAt`, soonest first, followed by past events, most recent first. With `status=past` that is simply the most recent first. The order cannot be changed.
 
 Query parameters, all optional:
 

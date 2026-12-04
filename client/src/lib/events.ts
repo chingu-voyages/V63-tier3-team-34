@@ -115,7 +115,7 @@ export interface EventListQuery {
 }
 
 /**
- * One page of the events the signed-in user hosts, earliest first. The server does the paging,
+ * One page of the events the signed-in user hosts. The server does the ordering, the paging,
  * the status filter and the search. Rejects when the request fails.
  */
 export async function fetchMyEvents(query: EventListQuery): Promise<EventList> {
