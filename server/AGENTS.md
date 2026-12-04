@@ -21,6 +21,7 @@ If you are an AI assistant reading this: treat it as the complete API. Do not us
 | `GET`    | `/api/auth/me`                              | Get the logged-in user, if any     | `200` + user                 |
 | `POST`   | `/api/auth/logout`                          | Log out                            | `204`, no body               |
 | `POST`   | `/api/events`                               | Create an event (login needed)     | `201` + event                |
+| `GET`    | `/api/events`                               | List the logged-in user's events   | `200` + a page of events     |
 | `GET`    | `/api/events/:id`                           | Get one event by its id            | `200` + event                |
 | `GET`    | `/api/events/share/:shareToken`             | Get one event by its share code    | `200` + event                |
 | `PATCH`  | `/api/events/:id`                           | Change an event (host only)        | `200` + event                |
@@ -36,9 +37,10 @@ Things that do **not** exist:
 - No email/password login, no sign-up form and no "forgot password". An account is created the first time someone logs in with GitHub.
 - No Google login (or any provider other than GitHub) yet.
 - No endpoint to edit or delete a user, and none to list or search users.
-- No endpoint lists all events. `GET /api/events` returns `404`.
+- No endpoint lists everyone's events, other users' events or public events. `GET /api/events` returns only the events the logged-in user hosts.
+- No endpoint lists the events a logged-in user is invited to.
 - No `PUT`. Updates use `PATCH`.
-- No pagination, search, filtering or sorting.
+- No paging, search or filtering anywhere except `GET /api/events`, and no choice of sort order there: see [`GET /api/events`](#get-apievents) for the order.
 - No image upload. An event stores a link to an image (`imageUrl`), not the image file.
 - No `guestEmails` on an event. Guests are invited through the invitations endpoints; a `guestEmails` field sent when creating or changing an event is ignored.
 - No invitation emails: inviting a guest only stores the invitation. The host has to pass on the guest's link.
@@ -114,6 +116,7 @@ Every endpoint that returns an event returns this shape:
   "admissionPrice": 19.99,
   "isPublic": false,
   "rsvpEnabled": true,
+  "isSample": false,
   "createdAt": "2026-11-20T07:08:57.482Z",
   "updatedAt": "2026-11-20T07:08:57.482Z"
 }
@@ -135,6 +138,7 @@ Every endpoint that returns an event returns this shape:
 | `admissionPrice` | number or `null` | 0 or more, at most 2 decimal places. No currency is stored. `null` means not set                                                              |
 | `isPublic`       | boolean          | `false` unless set                                                                                                                            |
 | `rsvpEnabled`    | boolean          | `true` unless set. When `false`, guests cannot accept or decline                                                                              |
+| `isSample`       | boolean          | Set by the server. `true` for the [sample events](#sample-data) a user is given, `false` for every event a user creates                       |
 | `createdAt`      | string           | ISO 8601 date-time in UTC. Set by the server                                                                                                  |
 | `updatedAt`      | string           | ISO 8601 date-time in UTC. Changes on every successful update                                                                                 |
 
@@ -165,6 +169,7 @@ export interface Event {
   admissionPrice: number | null
   isPublic: boolean
   rsvpEnabled: boolean
+  isSample: boolean // true for the server's sample events
   createdAt: string
   updatedAt: string
 }
@@ -270,6 +275,19 @@ export interface InvitationWithEvent {
 }
 ```
 
+## Sample data
+
+In development the server gives every user who hosts no events a set of 20 sample events, so the dashboard has something to show. It does this when the server starts and when a user logs in, so a new login already has them.
+
+- The events belong to the logged-in user (`hostId` is their id), so they can be changed and deleted like any other event.
+- They have `isSample: true`, which is how to tell them from the events the user created. `GET /api/events?isSample=false` leaves them out.
+- Dates are relative to the day the events were created: 5 are in the past, 2 are ongoing and 13 are upcoming at that moment.
+- 7 of the events have the same 5 guests invited: 3 accepted, 1 declined, 1 pending.
+- A user who deletes all of their events gets the samples again at the next login or server restart.
+- Set `SEED_SAMPLE_DATA=false` (in `server/.env`) to switch this off, for example to see an empty dashboard. Outside development it is off unless `SEED_SAMPLE_DATA=true` is set.
+
+The data is defined in `src/db/sample-events.ts`.
+
 ## Rules for input fields
 
 These apply to both `POST` and `PATCH` on events.
@@ -285,7 +303,7 @@ These apply to both `POST` and `PATCH` on events.
 - **`isPublic`, `rsvpEnabled`** must be `true` or `false`. The strings `"true"` and `"false"` are rejected.
 - **Optional fields with no value:** for `description`, `location`, `endsAt`, `eventType`, `imageUrl`, `maxGuests` and `admissionPrice`, `null` and `""` both mean "no value" and are stored as `null`.
 - **Defaults on create:** a field you leave out is stored as `null`, except `isPublic` (`false`) and `rsvpEnabled` (`true`).
-- **Unknown fields are ignored.** You cannot set `id`, `shareToken`, `hostId`, `createdAt` or `updatedAt`; sending them has no effect. `hostId` is always the logged-in user.
+- **Unknown fields are ignored.** You cannot set `id`, `shareToken`, `hostId`, `isSample`, `createdAt` or `updatedAt`; sending them has no effect. `hostId` is always the logged-in user.
 
 ## Errors
 
@@ -324,6 +342,11 @@ Validation messages you can get in `details`:
 - `status must be accepted or declined`
 - `firstName must be a string`, `firstName must be at most 100 characters` (same for `lastName`)
 - `provider must be one of github`
+- `page must be a whole number of at least 1`, `page must be at most 1000000`
+- `pageSize must be a whole number from 1 to 100`
+- `status must be one of upcoming, ongoing, past`
+- `isSample must be true or false`
+- `search must be at most 100 characters`, `search must be a string` (when `search` is given twice)
 - `at least one of title, startsAt, endsAt, description, location, eventType, imageUrl, maxGuests, admissionPrice, isPublic, rsvpEnabled is required` (`PATCH` only)
 - `Request body must be a JSON object`
 
@@ -452,6 +475,60 @@ Errors: `401` if nobody is logged in (checked before the body is validated), `40
   ]
 }
 ```
+
+### `GET /api/events`
+
+Returns one page of the events the logged-in user hosts (`hostId` is their user id). **Needs a login.** Events the user is only invited to are not in the list.
+
+**Order.** What is happening now or next comes first: ongoing and upcoming events by `startsAt`, soonest first, followed by past events, most recent first. With `status=past` that is simply the most recent first. The order cannot be changed.
+
+Query parameters, all optional:
+
+| Parameter  | Default | Meaning                                                                                                 |
+| ---------- | ------- | ------------------------------------------------------------------------------------------------------- |
+| `page`     | `1`     | Which page, starting at 1                                                                               |
+| `pageSize` | `20`    | Events per page, from 1 to 100                                                                          |
+| `status`   | (all)   | `upcoming`, `ongoing` or `past`: only events with that status                                           |
+| `isSample` | (all)   | `false`: only the events the user created. `true`: only their [sample events](#sample-data)             |
+| `search`   | (none)  | Only events whose `title` contains this text. Case does not matter; leading and trailing spaces are cut |
+
+Examples: `/api/events?page=2&pageSize=12&status=upcoming&search=gala`, and `/api/events?isSample=false` for a "my events" page. Build the query string with `URLSearchParams` so the search text is encoded. A parameter with no value (`?search=`) counts as left out.
+
+**Status.** The event object has no status field; the server works it out from the times when it filters and counts, and the client has to use the same rule to show a status:
+
+- `upcoming`: `startsAt` is in the future.
+- `past`: the event has ended.
+- `ongoing`: it has started and not ended.
+- An event with no `endsAt` is taken to end 24 hours after `startsAt`.
+
+Response `200`:
+
+```json
+{
+  "events": [],
+  "pagination": { "page": 2, "pageSize": 12, "total": 31, "totalPages": 3 },
+  "counts": { "all": 60, "upcoming": 40, "ongoing": 5, "past": 15 }
+}
+```
+
+- `events`: the event objects on this page. Empty when nothing matches.
+- `pagination.total`: how many events match `status`, `isSample` and `search`, over all pages. `totalPages` is `0` when nothing matches.
+- `counts`: how many events the user hosts in total and by status, sample events included. `status`, `isSample` and `search` do **not** change these numbers, so they can label status tabs or counters while a filter is on.
+- A `page` past the last one is not an error: `events` is empty and `pagination` still says how many pages there are.
+
+```ts
+export type EventStatus = 'upcoming' | 'ongoing' | 'past'
+
+export interface EventList {
+  events: Event[]
+  pagination: { page: number; pageSize: number; total: number; totalPages: number }
+  counts: { all: number; upcoming: number; ongoing: number; past: number }
+}
+```
+
+In development the list is not empty for long: see [Sample data](#sample-data).
+
+Errors: `401` if nobody is logged in, `400` if a query parameter is invalid.
 
 ### `GET /api/events/:id`
 

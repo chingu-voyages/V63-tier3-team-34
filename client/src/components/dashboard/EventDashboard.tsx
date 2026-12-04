@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useMemo, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
 import {
   CalendarDays,
   LayoutDashboard,
@@ -13,7 +13,7 @@ import {
   // Clock,
   CheckCircle2,
   PlayCircle,
-  ChevronDown,
+  LogOut,
   // ArrowRight,
   Mail,
   Search,
@@ -21,69 +21,250 @@ import {
   X,
 } from 'lucide-react'
 import StatCard from './StatCard'
-import EventCard from './EventCard'
-import { exampleEvents } from './exampleEvents'
+import EventCard, { EventCardSkeleton } from './EventCard'
 import { exampleUsers } from './exampleUsers'
 import CreateEvent from './CreateEvent'
 import type { EventData } from './CreateEvent'
 import type { InvitedGuest } from './CreateEvent'
 import type { Attendee } from '../../types/event'
-import EventDetails from './EventDetails'
+import EventDetails, { EventDetailsSkeleton } from './EventDetails'
 import MyInvitations from './Invitations'
 import type { Event, InvitationResponse } from '../../types/event'
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
+import { useAuth, type User } from '@/lib/auth'
+import {
+  createEvent,
+  deleteEvent,
+  fetchEvent,
+  fetchMyEvents,
+  toDashboardEvent,
+  type ApiEventStatus,
+  type EventList,
+  updateEvent,
+} from '@/lib/events'
+import { toEventForm, toEventInput } from './eventForm'
 
 type EventFilter = 'All' | 'Upcoming' | 'Ongoing' | 'Past'
 
-export default function EventsDashboard() {
-  const [events, setEvents] = useState<Event[]>(exampleEvents)
+const statusParam: Record<EventFilter, ApiEventStatus | undefined> = {
+  All: undefined,
+  Upcoming: 'upcoming',
+  Ongoing: 'ongoing',
+  Past: 'past',
+}
+
+const EVENTS_PER_PAGE = 12
+// How long to wait after the last keystroke before searching.
+const SEARCH_DELAY_MS = 300
+
+/** Which request the events on screen came from, and what the server said about the list. */
+interface LoadedList {
+  queryKey: string
+  filterKey: string
+  failed: boolean
+  total: number
+  totalPages: number
+}
+
+/** Hosts only: App.tsx wraps this page in `<RequireAuth>`, which passes in the signed-in user. */
+export default function EventsDashboard({ account }: { account: User }) {
+  const { logout } = useAuth()
+  const navigate = useNavigate()
+  // One page of the signed-in user's own events, from GET /api/events: the server does the
+  // paging, the status filter and the search. Changes made on this page (edits, attendees,
+  // check-ins) are still kept in this state only and are not saved to the server.
+  const [events, setEvents] = useState<Event[]>([])
+  const [loaded, setLoaded] = useState<LoadedList | null>(null)
+  // Counts of all the user's events by status. Kept while another page or filter loads.
+  const [counts, setCounts] = useState<EventList['counts'] | null>(null)
+  const [loadAttempt, setLoadAttempt] = useState(0)
 
   const [selectedEvent, setSelectedEvent] = useState<Event | null>(null)
+  // The details page reads its event from GET /api/events/:id every time it is opened.
+  // `detailsOpened` counts the times it was opened (or retried), `detailsLoaded` is the answer.
+  const [detailsOpened, setDetailsOpened] = useState(0)
+  // Which list of events is loaded: "Dashboard" has all of the user's events, sample events
+  // included; "My Events" only has the ones the user created. It is also where the pages that
+  // are opened from a list (details, edit) go back to.
+  const [eventsView, setEventsView] = useState<'Dashboard' | 'My Events'>('Dashboard')
+  const [detailsLoaded, setDetailsLoaded] = useState<{
+    key: string
+    result: 'ready' | 'missing' | 'failed'
+  } | null>(null)
+  // `search` is what is typed; `searchQuery` follows it after a pause and is what is asked for.
   const [search, setSearch] = useState('')
+  const [searchQuery, setSearchQuery] = useState('')
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [statusFilter, setStatusFilter] = useState<EventFilter>('All')
   const [selection, setSelection] = useState('Dashboard')
   const [currentPage, setCurrentPage] = useState(1)
   const [showSuccessModal, setShowSuccessModal] = useState(false)
-  const [invitationIds, setInvitationIds] = useState<number[]>([2, 8, 10, 14, 18, 20])
+  // The ids of the events this user is invited to. The API cannot list those yet, so there are
+  // none and "My Invitations" stays empty.
+  const [invitationIds, setInvitationIds] = useState<string[]>([])
 
   const availableUsers: InvitedGuest[] = exampleUsers
 
-  const EVENTS_PER_PAGE = 12
-
+  // Attendees are still local data with numeric ids (the API's invitations are not used here
+  // yet), so the signed-in account answers invitations under a stand-in id.
   const user = {
     id: 428,
-    firstName: 'First',
-    lastName: 'Last',
-    email: 'example@email.com',
-    role: 'User',
-    invitations: [2, 8, 10, 14, 18, 20],
-    attending: [],
+    firstName: account.firstName,
+    lastName: account.lastName,
+    email: account.email,
+  }
+  const fullName = `${account.firstName} ${account.lastName}`.trim()
+
+  // What is being asked for. The events on screen belong to it once `loaded` has the same key,
+  // so the loading state never has to be set by hand when the page, filter or search changes.
+  const filterKey = `${eventsView}|${statusFilter}|${searchQuery}`
+  // Nothing narrows the list down, so an empty result means there are no events at all.
+  const unfiltered = statusFilter === 'All' && searchQuery === ''
+  const queryKey = `${filterKey}|${currentPage}|${loadAttempt}`
+  const eventsState: 'loading' | 'ready' | 'error' =
+    loaded?.queryKey !== queryKey ? 'loading' : loaded.failed ? 'error' : 'ready'
+  // The totals of the list on screen. They stay while another page of the same list loads.
+  const totals = loaded && !loaded.failed && loaded.filterKey === filterKey ? loaded : null
+  const totalPages = totals?.totalPages ?? 0
+
+  useEffect(() => {
+    let cancelled = false
+    fetchMyEvents({
+      page: currentPage,
+      pageSize: EVENTS_PER_PAGE,
+      status: statusParam[statusFilter],
+      isSample: eventsView === 'My Events' ? false : undefined,
+      search: searchQuery || undefined,
+    })
+      .then((list) => {
+        if (cancelled) return
+        const { total, totalPages: pages } = list.pagination
+        // Past the last page, for example after events were deleted: show the last page.
+        if (list.events.length === 0 && pages > 0) {
+          setCurrentPage(pages)
+          return
+        }
+        setEvents(list.events.map((event) => toDashboardEvent(event)))
+        setCounts(list.counts)
+        setLoaded({ queryKey, filterKey, failed: false, total, totalPages: pages })
+      })
+      .catch(() => {
+        if (!cancelled) setLoaded({ queryKey, filterKey, failed: true, total: 0, totalPages: 0 })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [currentPage, statusFilter, searchQuery, eventsView, queryKey, filterKey])
+
+  useEffect(() => {
+    const next = search.trim()
+    if (next === searchQuery) return
+    const timer = setTimeout(() => {
+      setSearchQuery(next)
+      setCurrentPage(1)
+    }, SEARCH_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, [search, searchQuery])
+
+  const retryLoadingEvents = () => setLoadAttempt((attempt) => attempt + 1)
+
+  // As with the list above: the details are loading until an answer for this key has arrived.
+  const selectedEventId = selectedEvent?.id
+  const detailsKey = `${selectedEventId}|${detailsOpened}`
+  const detailsState = detailsLoaded?.key !== detailsKey ? 'loading' : detailsLoaded.result
+
+  useEffect(() => {
+    if (!selectedEventId) return
+    let cancelled = false
+    fetchEvent(selectedEventId)
+      .then((fresh) => {
+        if (cancelled) return
+        if (!fresh) {
+          setDetailsLoaded({ key: detailsKey, result: 'missing' })
+          return
+        }
+        const event = toDashboardEvent(fresh)
+        // Attendees are local data that the API does not return, so they are carried over.
+        setSelectedEvent((current) =>
+          current?.id === event.id ? { ...event, attendees: current.attendees } : current,
+        )
+        setEvents((list) =>
+          list.map((item) =>
+            item.id === event.id ? { ...event, attendees: item.attendees } : item,
+          ),
+        )
+        setDetailsLoaded({ key: detailsKey, result: 'ready' })
+      })
+      .catch(() => {
+        if (!cancelled) setDetailsLoaded({ key: detailsKey, result: 'failed' })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [selectedEventId, detailsKey])
+
+  const openEventDetails = (event: Event) => {
+    setSelectedEvent(event)
+    setSelection('Event Details')
+    setDetailsOpened((opened) => opened + 1)
   }
 
-  const handleSave = (updatedEvent: EventData) => {
-    setEvents((prevEvents) =>
-      prevEvents.map((event) =>
-        String(event.id) === String(updatedEvent.id)
-          ? {
-              ...event,
-              ...updatedEvent,
-              id: event.id,
-            }
-          : event,
-      ),
-    )
-
+  const closeEventDetails = () => {
     setSelectedEvent(null)
-    setSelection('Dashboard')
+    setSelection(eventsView)
+  }
 
+  const handleLogout = async () => {
+    // The dashboard is for signed-in users only, so logging out leaves it.
+    if (await logout()) navigate('/')
+  }
+
+  // Creating, changing and deleting go to the API. Each rejects when the server refuses, which
+  // the form or the confirmation shows; nothing below the `await` runs in that case.
+
+  /** Back to the list, loaded again: its events, order, pages and counters may all have changed. */
+  const showSavedEvents = () => {
+    setSelectedEvent(null)
+    setSelection(eventsView)
+    retryLoadingEvents()
+  }
+
+  const handleCreate = async (form: EventData) => {
+    const created = toDashboardEvent(await createEvent(toEventInput(form)))
+    // Straight to the new event's page: in the list it sits wherever its date puts it, which
+    // can be pages away, and "I saved it, where is it?" should not need a search.
+    const opened = detailsOpened + 1
+    setSelectedEvent(created)
+    // "Back to Events" from there leads to My Events, where the new event is easy to find.
+    setEventsView('My Events')
+    setStatusFilter('All')
+    setCurrentPage(1)
+    setSelection('Event Details')
+    setDetailsOpened(opened)
+    // The server just returned the event, so its page is shown at once instead of a skeleton.
+    setDetailsLoaded({ key: `${created.id}|${opened}`, result: 'ready' })
+    retryLoadingEvents()
     setShowSuccessModal(true)
+  }
+
+  const handleUpdate = async (form: EventData) => {
+    if (!selectedEvent) return
+    await updateEvent(selectedEvent.id, toEventInput(form, selectedEvent))
+    showSavedEvents()
+    setShowSuccessModal(true)
+  }
+
+  const handleDelete = async () => {
+    if (!selectedEvent) return
+    await deleteEvent(selectedEvent.id)
+    showSavedEvents()
   }
 
   const handleCancel = () => {
     console.log('Event creation cancelled')
   }
 
-  const handleInvitationResponse = (eventId: number, response: InvitationResponse) => {
+  const handleInvitationResponse = (eventId: string, response: InvitationResponse) => {
     // Create an attendee object using the current user's information.
     const attendee = {
       id: user.id,
@@ -230,38 +411,21 @@ export default function EventsDashboard() {
     )
   }
 
-  const filteredEvents = useMemo(() => {
-    return events.filter((event) => {
-      const matchesSearch = event.title.toLowerCase().includes(search.toLowerCase())
-
-      const matchesStatus = statusFilter === 'All' || event.status === statusFilter
-
-      return matchesSearch && matchesStatus
-    })
-  }, [events, search, statusFilter])
-
   const invitedEvents = useMemo(() => {
     return events.filter((event) => invitationIds.includes(event.id))
   }, [events, invitationIds])
 
-  // Calculate pagination
-  const totalPages = Math.ceil(filteredEvents.length / EVENTS_PER_PAGE)
-
-  // Get events for current page
+  // Where the events on screen sit in the whole list
   const startIndex = (currentPage - 1) * EVENTS_PER_PAGE
-
-  const currentEvents = filteredEvents.slice(startIndex, startIndex + EVENTS_PER_PAGE)
 
   // Pagination controls
   const goToPage = (page: number) => {
-    setCurrentPage(Math.min(Math.max(page, 1), totalPages))
+    setCurrentPage(Math.min(Math.max(page, 1), Math.max(totalPages, 1)))
   }
 
-  const upcomingCount = events.filter((event) => event.status === 'Upcoming').length
-
-  const ongoingCount = events.filter((event) => event.status === 'Ongoing').length
-
-  const pastCount = events.filter((event) => event.status === 'Past').length
+  // Until the first answer has arrived there is nothing to count: the cards show a placeholder
+  // while loading and a dash if loading failed, never a misleading 0.
+  const countsLoading = counts === null && eventsState === 'loading'
 
   return (
     <div className="flex min-h-screen bg-[#f5f6ff] text-slate-900">
@@ -275,7 +439,8 @@ export default function EventsDashboard() {
 
       {/* Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex w-56 flex-col border-r border-indigo-100 bg-white px-4 py-6 transition-transform lg:static lg:translate-x-0 ${
+        // Pinned to the screen at every size, so the account and Log out at the bottom stay in reach.
+        className={`fixed inset-y-0 left-0 z-50 flex w-56 flex-col overflow-y-auto border-r border-indigo-100 bg-white px-4 py-6 transition-transform lg:sticky lg:h-screen lg:shrink-0 lg:self-start lg:translate-x-0 ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
@@ -305,6 +470,10 @@ export default function EventsDashboard() {
             }`}
             onClick={() => {
               setSelection('Dashboard')
+              if (eventsView !== 'Dashboard') {
+                setEventsView('Dashboard')
+                setCurrentPage(1)
+              }
             }}
           >
             <LayoutDashboard size={19} />
@@ -319,6 +488,13 @@ export default function EventsDashboard() {
             }`}
             onClick={() => {
               setSelection('My Events')
+              if (eventsView !== 'My Events') {
+                setEventsView('My Events')
+                // This page has no status cards to show or change a filter with, so it lists
+                // everything from the first page.
+                setStatusFilter('All')
+                setCurrentPage(1)
+              }
             }}
           >
             <Calendar size={19} />
@@ -409,19 +585,31 @@ export default function EventsDashboard() {
           </div>
         </div>
 
-        {/* User profile */}
+        {/* Signed-in user */}
         <div className="flex items-center gap-3 border-t border-indigo-100 pt-5">
-          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-amber-100 text-sm font-bold text-amber-800">
-            {user.firstName.slice(0, 1)}
-            {user.lastName.slice(0, 1)}
-          </div>
+          <Avatar className="size-10">
+            {account.avatarUrl && <AvatarImage src={account.avatarUrl} alt="" />}
+            <AvatarFallback className="bg-amber-100 text-sm font-bold text-amber-800">
+              {(account.firstName.slice(0, 1) + account.lastName.slice(0, 1)).toUpperCase()}
+            </AvatarFallback>
+          </Avatar>
 
           <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-semibold">{user.firstName + ' ' + user.lastName}</p>
-            <p className="text-xs text-slate-500">{user.role}</p>
+            <p className="truncate text-sm font-semibold">{fullName}</p>
+            <p className="truncate text-xs text-slate-500" title={account.email}>
+              {account.email}
+            </p>
           </div>
 
-          <ChevronDown size={16} className="text-slate-400" />
+          <button
+            type="button"
+            onClick={handleLogout}
+            aria-label="Log out"
+            title="Log out"
+            className="rounded-lg p-2 text-slate-400 transition hover:bg-indigo-50 hover:text-indigo-700"
+          >
+            <LogOut size={16} />
+          </button>
         </div>
       </aside>
 
@@ -466,76 +654,88 @@ export default function EventsDashboard() {
           ) : null} */}
         </section>
 
-        {selection === 'Dashboard' ? (
+        {/* "Dashboard" and "My Events" both list the user's events; only the first has the
+            status cards above the list. */}
+        {selection === 'Dashboard' || selection === 'My Events' ? (
           <div>
             {/* Statistics */}
-            <section className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-              <StatCard
-                title="Total Events"
-                value={events.length}
-                icon={<CalendarDays size={23} />}
-                color="bg-purple-100"
-                iconColor="text-purple-700"
-                onClick={() => {
-                  setStatusFilter('All')
-                  setCurrentPage(1)
-                }}
-                isActive={statusFilter === 'All'}
-              />
+            {selection === 'Dashboard' && (
+              <section className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                <StatCard
+                  title="Total Events"
+                  value={counts?.all}
+                  loading={countsLoading}
+                  icon={<CalendarDays size={23} />}
+                  color="bg-purple-100"
+                  iconColor="text-purple-700"
+                  onClick={() => {
+                    setStatusFilter('All')
+                    setCurrentPage(1)
+                  }}
+                  isActive={statusFilter === 'All'}
+                />
 
-              <StatCard
-                title="Upcoming"
-                value={upcomingCount}
-                icon={<CheckCircle2 size={23} />}
-                color="bg-green-100"
-                iconColor="text-green-600"
-                onClick={() => {
-                  setStatusFilter('Upcoming')
-                  setCurrentPage(1)
-                }}
-                isActive={statusFilter === 'Upcoming'}
-              />
+                <StatCard
+                  title="Upcoming"
+                  value={counts?.upcoming}
+                  loading={countsLoading}
+                  icon={<CheckCircle2 size={23} />}
+                  color="bg-green-100"
+                  iconColor="text-green-600"
+                  onClick={() => {
+                    setStatusFilter('Upcoming')
+                    setCurrentPage(1)
+                  }}
+                  isActive={statusFilter === 'Upcoming'}
+                />
 
-              <StatCard
-                title="Ongoing"
-                value={ongoingCount}
-                icon={<PlayCircle size={23} />}
-                color="bg-blue-100"
-                iconColor="text-blue-600"
-                onClick={() => {
-                  setStatusFilter('Ongoing')
-                  setCurrentPage(1)
-                }}
-                isActive={statusFilter === 'Ongoing'}
-              />
+                <StatCard
+                  title="Ongoing"
+                  value={counts?.ongoing}
+                  loading={countsLoading}
+                  icon={<PlayCircle size={23} />}
+                  color="bg-blue-100"
+                  iconColor="text-blue-600"
+                  onClick={() => {
+                    setStatusFilter('Ongoing')
+                    setCurrentPage(1)
+                  }}
+                  isActive={statusFilter === 'Ongoing'}
+                />
 
-              <StatCard
-                title="Completed"
-                value={pastCount}
-                icon={<CheckCircle2 size={23} />}
-                color="bg-slate-200"
-                iconColor="text-slate-600"
-                onClick={() => {
-                  setStatusFilter('Past')
-                  setCurrentPage(1)
-                }}
-                isActive={statusFilter === 'Past'}
-              />
-            </section>
+                <StatCard
+                  title="Completed"
+                  value={counts?.past}
+                  loading={countsLoading}
+                  icon={<CheckCircle2 size={23} />}
+                  color="bg-slate-200"
+                  iconColor="text-slate-600"
+                  onClick={() => {
+                    setStatusFilter('Past')
+                    setCurrentPage(1)
+                  }}
+                  isActive={statusFilter === 'Past'}
+                />
+              </section>
+            )}
 
             {/* Upcoming events heading */}
             <section>
               <div className="mb-4 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <h2 className="text-xl font-extrabold tracking-tight">
-                    {statusFilter === 'All'
-                      ? 'All Events'
-                      : statusFilter === 'Past'
-                        ? 'Completed Events'
-                        : `${statusFilter} Events`}
+                    {selection === 'My Events'
+                      ? 'My Events'
+                      : statusFilter === 'All'
+                        ? 'All Events'
+                        : statusFilter === 'Past'
+                          ? 'Completed Events'
+                          : `${statusFilter} Events`}
                   </h2>
                   <p className="mt-1 text-sm text-slate-500">
-                    Keep track of what's happening next.
+                    {selection === 'My Events'
+                      ? 'The events you created, starting with what is on now and next.'
+                      : "Keep track of what's happening next."}
                   </p>
                 </div>
 
@@ -548,10 +748,7 @@ export default function EventsDashboard() {
                       type="text"
                       placeholder="Search events..."
                       value={search}
-                      onChange={(e) => {
-                        setSearch(e.target.value)
-                        setCurrentPage(1)
-                      }}
+                      onChange={(e) => setSearch(e.target.value)}
                       className="w-full min-w-0 bg-transparent text-sm outline-none placeholder:text-slate-400 sm:w-36"
                     />
                   </div>
@@ -559,35 +756,75 @@ export default function EventsDashboard() {
               </div>
 
               {/* Event cards */}
-              {currentEvents.length > 0 ? (
-                <>
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                    {currentEvents.map((event) => (
-                      <div
-                        key={event.id}
-                        onClick={() => {
-                          setSelectedEvent(event)
-                          setSelection('Event Details')
-                        }}
-                        className="cursor-pointer transition duration-200 hover:-translate-y-1"
-                      >
-                        <EventCard event={event} />
-                      </div>
-                    ))}
-                  </div>
+              {eventsState === 'loading' ? (
+                <div
+                  role="status"
+                  aria-label="Loading your events"
+                  className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3"
+                >
+                  {Array.from({ length: 6 }, (_, index) => (
+                    <EventCardSkeleton key={index} />
+                  ))}
+                </div>
+              ) : eventsState === 'error' ? (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-dashed border-red-200 bg-white p-10 text-center"
+                >
+                  <h3 className="font-semibold text-slate-700">Could not load your events</h3>
 
+                  <p className="mt-1 text-sm text-slate-500">
+                    Check that the server is running, then try again.
+                  </p>
+
+                  <button
+                    type="button"
+                    onClick={retryLoadingEvents}
+                    className="mt-4 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-700"
+                  >
+                    Try again
+                  </button>
+                </div>
+              ) : events.length > 0 ? (
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                  {events.map((event) => (
+                    <div
+                      key={event.id}
+                      onClick={() => openEventDetails(event)}
+                      className="cursor-pointer transition duration-200 hover:-translate-y-1"
+                    >
+                      <EventCard event={event} />
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="rounded-xl border border-dashed border-indigo-200 bg-white p-10 text-center">
+                  <CalendarDays size={36} className="mx-auto mb-3 text-slate-300" />
+
+                  <h3 className="font-semibold text-slate-700">
+                    {unfiltered ? 'No events yet' : 'No events found'}
+                  </h3>
+
+                  <p className="mt-1 text-sm text-slate-500">
+                    {unfiltered
+                      ? 'Events you create will show up here.'
+                      : 'Try another search term or filter.'}
+                  </p>
+                </div>
+              )}
+
+              {/* Stays in place while another page of the same list is loading. */}
+              {totals && totals.total > 0 && eventsState !== 'error' && (
+                <>
                   {/* Pagination */}
                   <div className="mt-8 flex flex-col items-center gap-4 border-t border-indigo-100 pt-6">
                     {/* Results information */}
                     <p className="text-sm text-slate-500">
                       Showing{' '}
                       <span className="font-semibold text-slate-800">
-                        {startIndex + 1}-
-                        {Math.min(startIndex + EVENTS_PER_PAGE, filteredEvents.length)}
+                        {startIndex + 1}-{Math.min(startIndex + EVENTS_PER_PAGE, totals.total)}
                       </span>{' '}
-                      of{' '}
-                      <span className="font-semibold text-slate-800">{filteredEvents.length}</span>{' '}
-                      events
+                      of <span className="font-semibold text-slate-800">{totals.total}</span> events
                     </p>
 
                     {/* Centered pagination buttons */}
@@ -629,14 +866,6 @@ export default function EventsDashboard() {
                     )}
                   </div>
                 </>
-              ) : (
-                <div className="rounded-xl border border-dashed border-indigo-200 bg-white p-10 text-center">
-                  <CalendarDays size={36} className="mx-auto mb-3 text-slate-300" />
-
-                  <h3 className="font-semibold text-slate-700">No events found</h3>
-
-                  <p className="mt-1 text-sm text-slate-500">Try another search term.</p>
-                </div>
               )}
             </section>
           </div>
@@ -647,26 +876,80 @@ export default function EventsDashboard() {
             events={invitedEvents}
             userId={user.id}
             onResponseChange={handleInvitationResponse}
-            onViewEvent={(event) => {
-              setSelectedEvent(event)
-              setSelection('Event Details')
-            }}
+            onViewEvent={openEventDetails}
           />
         )}
         {/* Event Details */}
-        {selection === 'Event Details' && selectedEvent && (
+        {selection === 'Event Details' && selectedEvent && detailsState === 'loading' && (
+          <EventDetailsSkeleton onBack={closeEventDetails} />
+        )}
+        {selection === 'Event Details' && selectedEvent && detailsState === 'missing' && (
+          <div
+            role="alert"
+            className="mx-auto w-full max-w-5xl rounded-2xl border border-dashed border-red-200 bg-white p-10 text-center"
+          >
+            <h2 className="font-semibold text-slate-700">This event no longer exists</h2>
+
+            <p className="mt-1 text-sm text-slate-500">It may have been deleted.</p>
+
+            <button
+              type="button"
+              onClick={() => {
+                closeEventDetails()
+                // The list still shows the event, so it is loaded again.
+                retryLoadingEvents()
+              }}
+              className="mt-4 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-700"
+            >
+              Back to Events
+            </button>
+          </div>
+        )}
+        {selection === 'Event Details' && selectedEvent && detailsState === 'failed' && (
+          <div
+            role="alert"
+            className="mx-auto w-full max-w-5xl rounded-2xl border border-dashed border-red-200 bg-white p-10 text-center"
+          >
+            <h2 className="font-semibold text-slate-700">Could not load this event</h2>
+
+            <p className="mt-1 text-sm text-slate-500">
+              Check that the server is running, then try again.
+            </p>
+
+            <div className="mt-4 flex justify-center gap-3">
+              <button
+                type="button"
+                onClick={closeEventDetails}
+                className="rounded-lg border border-indigo-100 bg-white px-4 py-2 text-sm font-semibold text-slate-600 transition hover:bg-indigo-50"
+              >
+                Back to Events
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setDetailsOpened((opened) => opened + 1)}
+                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-700"
+              >
+                Try again
+              </button>
+            </div>
+          </div>
+        )}
+        {selection === 'Event Details' && selectedEvent && detailsState === 'ready' && (
           <EventDetails
             event={{
               ...selectedEvent,
               id: String(selectedEvent.id),
               description: selectedEvent.description || '',
               eventType: selectedEvent.eventType || 'Other',
+              // No guest limit: the details page leaves the capacity out.
+              maxGuests: selectedEvent.maxGuests ?? undefined,
+              // No price set is shown the same way as a free event.
+              admissionPrice: selectedEvent.admissionPrice ?? 0,
             }}
             onEdit={() => setSelection('Edit Event')}
-            onBack={() => {
-              setSelectedEvent(null)
-              setSelection('Dashboard')
-            }}
+            onBack={closeEventDetails}
+            onDelete={handleDelete}
 
             availableUsers={availableUsers}
             onInviteAttendees={handleInviteAttendees}
@@ -679,20 +962,15 @@ export default function EventsDashboard() {
         {selection === 'Edit Event' && selectedEvent && (
           <CreateEvent
             key={selectedEvent.id}
-            initialEvent={{
-              ...selectedEvent,
-              id: String(selectedEvent.id),
-              description: selectedEvent.description || '',
-              eventType: selectedEvent.eventType || 'Other',
-            }}
-            onSave={handleSave}
+            initialEvent={toEventForm(selectedEvent)}
+            onSave={handleUpdate}
             onCancel={() => setSelection('Event Details')}
           />
         )}
 
         {/* Create Event */}
         {selection === 'Create Event' && (
-          <CreateEvent onSave={handleSave} onCancel={handleCancel} />
+          <CreateEvent onSave={handleCreate} onCancel={handleCancel} />
         )}
       </main>
       {/* Event Saved Success Modal */}

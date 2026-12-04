@@ -1,5 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { fetchOAuthIdentity } from '../auth/oauth-providers.js'
+import { config } from '../config.js'
+import { seedSampleEventsFor } from '../db/seed.js'
 import * as sessionsRepo from '../db/sessions-repo.js'
 import * as usersRepo from '../db/users-repo.js'
 import type { OAuthProvider, User } from '../db/schema.js'
@@ -35,6 +37,14 @@ export async function loginWithOAuth(
 ): Promise<{ token: string; expiresAt: Date }> {
   const identity = await fetchOAuthIdentity(provider, code, redirectUri)
   const user = await usersRepo.findOrCreateUserByOAuthIdentity(identity)
+
+  // The server seeds at startup, but someone logging in for the first time did not exist then.
+  if (config.seedSampleData) {
+    // Sample data is a convenience: failing to create it must not fail the login.
+    await seedSampleEventsFor(user.id).catch((err: unknown) => {
+      console.error('Could not create the sample events', err)
+    })
+  }
 
   const token = randomBytes(32).toString('base64url')
   const expiresAt = new Date(Date.now() + SESSION_TTL_MS)

@@ -5,7 +5,7 @@ import type { Event, InvitationResponse } from '../../types/event'
 interface MyInvitationsProps {
   events: Event[]
   userId: number
-  onResponseChange: (eventId: number, response: InvitationResponse) => void
+  onResponseChange: (eventId: string, response: InvitationResponse) => void
   onViewEvent: (event: Event) => void
 }
 
@@ -96,7 +96,7 @@ export default function MyInvitations({
 
                       <p className="flex items-center gap-2">
                         <CircleDollarSign size={16} />
-                        {event.admissionPrice === 0 ? 'Free Admission' : `$${event.admissionPrice}`}
+                        {!event.admissionPrice ? 'Free Admission' : `$${event.admissionPrice}`}
                       </p>
                     </div>
 

@@ -8,6 +8,7 @@ const config = vi.hoisted(() => ({
   clientOrigin: 'http://localhost:5173',
   nodeEnv: 'test',
   databaseUrl: 'postgresql://postgres:postgres@localhost:5432/app',
+  seedSampleData: false,
   oauth: {
     github: { clientId: 'gh-id', clientSecret: 'gh-secret' },
   },
@@ -16,6 +17,9 @@ const config = vi.hoisted(() => ({
 vi.mock('../config.js', () => ({ config }))
 vi.mock('../db/users-repo.js', () => ({
   findOrCreateUserByOAuthIdentity: vi.fn(),
+}))
+vi.mock('../db/seed.js', () => ({
+  seedSampleEventsFor: vi.fn(),
 }))
 vi.mock('../db/sessions-repo.js', () => ({
   createSession: vi.fn(),
@@ -26,6 +30,7 @@ vi.mock('../db/sessions-repo.js', () => ({
 
 const { findOrCreateUserByOAuthIdentity } = await import('../db/users-repo.js')
 const { createSession, findUserBySessionId, deleteSession } = await import('../db/sessions-repo.js')
+const { seedSampleEventsFor } = await import('../db/seed.js')
 const { app } = await import('../app.js')
 
 const user: User = {
@@ -81,7 +86,9 @@ beforeEach(() => {
   vi.mocked(createSession).mockReset()
   vi.mocked(findUserBySessionId).mockReset()
   vi.mocked(deleteSession).mockReset()
+  vi.mocked(seedSampleEventsFor).mockReset().mockResolvedValue(0)
   config.oauth.github = { clientId: 'gh-id', clientSecret: 'gh-secret' }
+  config.seedSampleData = false
   vi.spyOn(console, 'error').mockImplementation(() => {})
   vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
@@ -226,6 +233,33 @@ describe('GET /api/auth/:provider/callback', () => {
     const days = (session.expiresAt.getTime() - Date.now()) / (24 * 60 * 60 * 1000)
     expect(days).toBeGreaterThan(29.9)
     expect(days).toBeLessThanOrEqual(30)
+  })
+
+  it('does not create sample events unless seeding is switched on', async () => {
+    stubProvider(githubResponses)
+    const { agent, state } = await startLogin('github')
+    await agent.get(`/api/auth/github/callback?code=abc&state=${state}`)
+    expect(seedSampleEventsFor).not.toHaveBeenCalled()
+  })
+
+  it('gives the user the sample events when seeding is switched on', async () => {
+    config.seedSampleData = true
+    stubProvider(githubResponses)
+    const { agent, state } = await startLogin('github')
+    const res = await agent.get(`/api/auth/github/callback?code=abc&state=${state}`)
+    expect(res.headers.location).toBe('http://localhost:5173/')
+    expect(seedSampleEventsFor).toHaveBeenCalledExactlyOnceWith(user.id)
+  })
+
+  it('still logs in when the sample events cannot be created', async () => {
+    config.seedSampleData = true
+    vi.mocked(seedSampleEventsFor).mockRejectedValue(new Error('database is down'))
+    stubProvider(githubResponses)
+    const { agent, state } = await startLogin('github')
+    const res = await agent.get(`/api/auth/github/callback?code=abc&state=${state}`)
+    expect(res.headers.location).toBe('http://localhost:5173/')
+    expect(cookiesOf(res).some((cookie) => cookie.startsWith('session='))).toBe(true)
+    expect(createSession).toHaveBeenCalledOnce()
   })
 
   it('falls back to the GitHub username when the profile has no name', async () => {

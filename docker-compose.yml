@@ -29,6 +29,7 @@ services:
       # that a server/.env (read by the dev container) is not overridden by an empty string.
       GITHUB_CLIENT_ID:
       GITHUB_CLIENT_SECRET:
+      SEED_SAMPLE_DATA:
     ports:
       - '${SERVER_PORT:-3000}:3000'
     depends_on:

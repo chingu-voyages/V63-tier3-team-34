@@ -1,12 +1,18 @@
 import 'dotenv/config'
 
 const port = Number(process.env.PORT ?? 3000)
+const nodeEnv = process.env.NODE_ENV ?? 'development'
 
 export const config = {
   port: Number.isFinite(port) ? port : 3000,
   clientOrigin: process.env.CLIENT_ORIGIN ?? 'http://localhost:5173',
-  nodeEnv: process.env.NODE_ENV ?? 'development',
+  nodeEnv,
   databaseUrl: process.env.DATABASE_URL ?? 'postgresql://postgres:postgres@localhost:5432/app',
+  // Gives users who have no events the sample events (db/seed.ts). On in development and off
+  // everywhere else, unless SEED_SAMPLE_DATA says otherwise.
+  seedSampleData: process.env.SEED_SAMPLE_DATA
+    ? process.env.SEED_SAMPLE_DATA === 'true'
+    : nodeEnv === 'development',
   // A provider with no client id/secret is switched off; the server still starts without them.
   oauth: {
     github: {

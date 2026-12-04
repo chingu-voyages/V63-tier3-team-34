@@ -1,4 +1,4 @@
-import { CirclePlay, Menu, UserRound } from 'lucide-react'
+import { CirclePlay, LayoutDashboard, Menu, UserRound } from 'lucide-react'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import {
@@ -78,10 +78,23 @@ export function Header({
               Sign In
             </Button>
           )}
-          <Button className="hidden min-[581px]:inline-flex" onClick={() => openModal('demo')}>
-            <CirclePlay />
-            Try Demo ? Guest
-          </Button>
+          {/* The main button takes a host to their dashboard and everyone else to the demo. */}
+          {user ? (
+            <Button className="hidden min-[581px]:inline-flex" asChild>
+              <Link to="/eventdashboard">
+                <LayoutDashboard />
+                Dashboard
+              </Link>
+            </Button>
+          ) : (
+            <Button
+              className={`hidden min-[581px]:inline-flex ${hiddenWhileLoading}`}
+              onClick={() => openModal('demo')}
+            >
+              <CirclePlay />
+              Try Demo ? Guest
+            </Button>
+          )}
           {user ? (
             <Avatar
               className="size-9"
@@ -125,17 +138,24 @@ export function Header({
                 aria-label="Mobile navigation"
               >
                 {navigation}
-                {/* The header's own Log out button is hidden on small screens. */}
+                {/* The header's own Dashboard and Log out buttons are hidden on small screens. */}
                 {user && (
-                  <Button
-                    variant="ghost"
-                    onClick={() => {
-                      setMenuOpen(false)
-                      onLogout()
-                    }}
-                  >
-                    Log out
-                  </Button>
+                  <>
+                    <Button variant="ghost" asChild>
+                      <Link to="/eventdashboard" onClick={() => setMenuOpen(false)}>
+                        Dashboard
+                      </Link>
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      onClick={() => {
+                        setMenuOpen(false)
+                        onLogout()
+                      }}
+                    >
+                      Log out
+                    </Button>
+                  </>
                 )}
               </nav>
             </SheetContent>

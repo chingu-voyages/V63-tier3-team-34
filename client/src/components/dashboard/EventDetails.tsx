@@ -13,10 +13,22 @@ import {
   XCircle,
   UserPlus,
   Search,
+  Trash2,
   X,
 } from 'lucide-react'
 
 import type { Attendee } from '../../types/event'
+import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Skeleton } from '@/components/ui/skeleton'
+import { ApiError } from '@/lib/events'
 import type { EventData, InvitedGuest } from './CreateEvent'
 
 interface EventDetailsProps {
@@ -28,6 +40,11 @@ interface EventDetailsProps {
   }
   onEdit: () => void
   onBack: () => void
+  /**
+   * Deletes the event; the button is left out when this is. A rejected promise keeps the
+   * confirmation open and shows why (the messages of an `ApiError`).
+   */
+  onDelete?: () => Promise<void>
   availableUsers?: InvitedGuest[]
   onInviteAttendees?: (attendees: Attendee[]) => void
   onRemoveAttendee?: (attendeeId: number) => void
@@ -51,12 +68,16 @@ export default function EventDetails({
   event,
   onEdit,
   onBack,
+  onDelete,
   availableUsers = [],
   onInviteAttendees,
   onRemoveAttendee,
   onCheckInAttendee,
 }: EventDetailsProps) {
   const [isInviteModalOpen, setIsInviteModalOpen] = useState(false)
+  const [isDeleteOpen, setIsDeleteOpen] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
   const [searchTerm, setSearchTerm] = useState('')
   const [selectedUsers, setSelectedUsers] = useState<number[]>([])
 
@@ -148,6 +169,24 @@ export default function EventDetails({
     setIsInviteModalOpen(false)
   }
 
+  // Delete the event, once confirmed
+  const handleDelete = async () => {
+    if (!onDelete || deleting) return
+    setDeleting(true)
+    setDeleteError('')
+    try {
+      await onDelete()
+    } catch (error) {
+      setDeleteError(
+        error instanceof ApiError
+          ? error.messages.join(' ')
+          : 'Could not delete the event. Check your connection and try again.',
+      )
+    } finally {
+      setDeleting(false)
+    }
+  }
+
   // Remove an attendee
   const handleRemoveAttendee = (attendee: Attendee) => {
     onRemoveAttendee?.(attendee.id)
@@ -216,14 +255,61 @@ export default function EventDetails({
             <p className="mt-2 text-sm text-slate-500">Event overview and information</p>
           </div>
 
-          <button
-            onClick={onEdit}
-            className="flex shrink-0 items-center justify-center gap-2 rounded-lg bg-indigo-600 px-5 py-3 text-sm font-semibold text-white shadow-md transition hover:bg-indigo-700"
-          >
-            <Edit size={17} />
-            Edit Event
-          </button>
+          <div className="flex shrink-0 flex-wrap gap-3">
+            {onDelete && (
+              <button
+                onClick={() => {
+                  setDeleteError('')
+                  setIsDeleteOpen(true)
+                }}
+                className="flex items-center justify-center gap-2 rounded-lg border border-red-200 bg-white px-5 py-3 text-sm font-semibold text-red-600 transition hover:bg-red-50"
+              >
+                <Trash2 size={17} />
+                Delete
+              </button>
+            )}
+
+            <button
+              onClick={onEdit}
+              className="flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-5 py-3 text-sm font-semibold text-white shadow-md transition hover:bg-indigo-700"
+            >
+              <Edit size={17} />
+              Edit Event
+            </button>
+          </div>
         </div>
+
+        {/* Delete confirmation. It cannot be closed while the event is being deleted. */}
+        <Dialog
+          open={isDeleteOpen}
+          onOpenChange={(open) => {
+            if (!deleting) setIsDeleteOpen(open)
+          }}
+        >
+          <DialogContent showCloseButton={false}>
+            <DialogHeader>
+              <DialogTitle>Delete this event?</DialogTitle>
+              <DialogDescription>
+                “{event.title}” and its guest list will be removed for good. This cannot be undone.
+              </DialogDescription>
+            </DialogHeader>
+
+            {deleteError && (
+              <p role="alert" className="text-sm text-destructive">
+                {deleteError}
+              </p>
+            )}
+
+            <DialogFooter>
+              <Button variant="outline" disabled={deleting} onClick={() => setIsDeleteOpen(false)}>
+                Cancel
+              </Button>
+              <Button variant="destructive" disabled={deleting} onClick={handleDelete}>
+                {deleting ? 'Deleting...' : 'Delete event'}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
         {/* Event Information */}
         <div className="grid grid-cols-1 gap-5 p-6 sm:grid-cols-2 sm:p-8">
           {/* Date */}
@@ -679,6 +765,81 @@ export default function EventDetails({
             </div>
           </div>
         )}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * A placeholder with the layout of `EventDetails`, shown while the event is being loaded. The
+ * back button works, so the page can be left without waiting.
+ */
+export function EventDetailsSkeleton({ onBack }: { onBack: () => void }) {
+  return (
+    <div className="mx-auto w-full max-w-5xl">
+      <button
+        onClick={onBack}
+        className="mb-5 flex items-center gap-2 text-sm font-semibold text-slate-500 transition hover:text-indigo-600"
+      >
+        <ArrowLeft size={18} />
+        Back to Events
+      </button>
+
+      <div
+        role="status"
+        aria-label="Loading the event"
+        className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-lg shadow-slate-200/50"
+      >
+        {/* Image */}
+        <Skeleton className="h-64 rounded-none sm:h-80" />
+
+        {/* Header: type, title, subtitle and the edit button */}
+        <div className="flex flex-col gap-4 border-b border-slate-100 p-6 sm:flex-row sm:items-center sm:justify-between sm:p-8">
+          <div className="flex-1">
+            <Skeleton className="h-3 w-24" />
+            <Skeleton className="mt-3 h-8 w-2/3" />
+            <Skeleton className="mt-3 h-4 w-48" />
+          </div>
+
+          <Skeleton className="h-11 w-32 shrink-0 rounded-lg" />
+        </div>
+
+        {/* Information tiles */}
+        <div className="grid grid-cols-1 gap-5 p-6 sm:grid-cols-2 sm:p-8">
+          {Array.from({ length: 6 }, (_, index) => (
+            <div
+              key={index}
+              className="flex gap-4 rounded-xl border border-slate-100 bg-slate-50 p-5"
+            >
+              <Skeleton className="h-11 w-11 shrink-0 rounded-lg bg-indigo-100" />
+
+              <div className="flex-1">
+                <Skeleton className="h-3 w-20 bg-indigo-100" />
+                <Skeleton className="mt-2.5 h-4 w-36 bg-indigo-100" />
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Description */}
+        <div className="border-t border-slate-100 p-6 sm:p-8">
+          <Skeleton className="h-6 w-40" />
+          <Skeleton className="mt-5 h-4 w-full" />
+          <Skeleton className="mt-3 h-4 w-11/12" />
+          <Skeleton className="mt-3 h-4 w-3/5" />
+        </div>
+
+        {/* Attendees */}
+        <div className="border-t border-slate-100 p-6 sm:p-8">
+          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+            <div className="flex-1">
+              <Skeleton className="h-6 w-28" />
+              <Skeleton className="mt-3 h-4 w-80 max-w-full" />
+            </div>
+
+            <Skeleton className="h-10 w-40 shrink-0 rounded-lg" />
+          </div>
+        </div>
       </div>
     </div>
   )

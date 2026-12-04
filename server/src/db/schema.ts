@@ -75,6 +75,10 @@ export const events = pgTable('events', {
   admissionPrice: numeric('admission_price', { precision: 10, scale: 2, mode: 'number' }),
   isPublic: boolean('is_public').notNull().default(false),
   rsvpEnabled: boolean('rsvp_enabled').notNull().default(true),
+  // True for the sample events the development seed gives a user (db/seed.ts). They belong to
+  // the user like any other event, but the user did not create them, and "my events" leaves
+  // them out. Only the seed sets this.
+  isSample: boolean('is_sample').notNull().default(false),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true })
     .notNull()

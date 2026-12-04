@@ -3,6 +3,7 @@ import { requireAuth } from '../middleware/require-auth.js'
 import {
   createEventSchema,
   eventIdParamsSchema,
+  listEventsQuerySchema,
   shareTokenParamsSchema,
   updateEventSchema,
 } from '../schemas/events-schema.js'
@@ -14,6 +15,12 @@ eventsRouter.post('/', requireAuth, async (req, res) => {
   const input = createEventSchema.parse(req.body)
   const event = await eventsService.createEvent(input, req.user!.id)
   res.status(201).json(event)
+})
+
+// Only the logged-in user's own events: there is no list of everyone's events.
+eventsRouter.get('/', requireAuth, async (req, res) => {
+  const query = listEventsQuerySchema.parse(req.query)
+  res.json(await eventsService.listEventsForHost(req.user!.id, query))
 })
 
 eventsRouter.get('/share/:shareToken', async (req, res) => {

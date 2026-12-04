@@ -1,12 +1,50 @@
 import * as eventsRepo from '../db/events-repo.js'
+import type { EventStatusCounts } from '../db/events-repo.js'
 import type { Event } from '../db/schema.js'
 import { HttpError } from '../errors/http-error.js'
-import type { CreateEventInput, UpdateEventInput } from '../schemas/events-schema.js'
+import type {
+  CreateEventInput,
+  ListEventsQuery,
+  UpdateEventInput,
+} from '../schemas/events-schema.js'
+
+export interface EventList {
+  events: Event[]
+  pagination: { page: number; pageSize: number; total: number; totalPages: number }
+  /** Counts of all the user's events, whatever the status filter and search are. */
+  counts: EventStatusCounts
+}
 
 const eventNotFound = (): HttpError => new HttpError(404, 'Event not found')
 
 export async function createEvent(input: CreateEventInput, hostId: string): Promise<Event> {
   return eventsRepo.createEvent({ ...input, hostId })
+}
+
+/**
+ * One page of the events the user hosts. Events they are only invited to are not included.
+ * A page past the last one is not an error: it has no events.
+ */
+export async function listEventsForHost(
+  userId: string,
+  { page, pageSize, status, isSample, search }: ListEventsQuery,
+): Promise<EventList> {
+  // One `now` for both queries, so the list and the counts agree on each event's status.
+  const now = new Date()
+  const [{ events, total }, counts] = await Promise.all([
+    eventsRepo.findEventsPageByHostId(
+      userId,
+      { status, isSample, search },
+      { limit: pageSize, offset: (page - 1) * pageSize },
+      now,
+    ),
+    eventsRepo.countEventsByStatus(userId, now),
+  ])
+  return {
+    events,
+    pagination: { page, pageSize, total, totalPages: Math.ceil(total / pageSize) },
+    counts,
+  }
 }
 
 export async function getEventById(id: string): Promise<Event> {

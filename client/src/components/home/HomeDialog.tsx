@@ -9,11 +9,22 @@ import {
 import { featuredEvent } from '@/data/events'
 import { Check, MapPin, Zap } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { GitHubIcon } from './GitHubIcon'
+import { GitHubSignInButton } from '@/components/auth/GitHubSignInButton'
+
+/** Why a login failed, by the `authError` code the server puts in the URL (see server/AGENTS.md). */
+const authErrorMessages: Record<string, string> = {
+  access_denied: 'The GitHub sign-in was cancelled.',
+  email_unverified:
+    'Your GitHub account has no verified primary email address. Verify one on GitHub, then try again.',
+  invalid_state: 'That sign-in took too long or was not started here. Please try again.',
+  provider_error: 'GitHub could not complete the sign-in. Please try again.',
+  not_configured: 'GitHub sign-in is not set up on this server yet.',
+}
 
 export function HomeDialog({
   modal,
   setModal,
+  authError,
   city,
   setCity,
   joined,
@@ -21,14 +32,15 @@ export function HomeDialog({
 }: {
   modal: string | null
   setModal: (modal: string | null) => void
+  /** The code of a login that just failed, shown in the sign-in dialog. */
+  authError: string | null
   city: string
   setCity: (city: string) => void
   joined: string[]
   rsvp: (id: string) => void
 }) {
-  // Login is a full-page trip to the server and GitHub; returnTo brings the browser back here.
+  // After logging in, the browser comes back to the page the dialog was opened on.
   const { pathname, search, hash } = useLocation()
-  const githubLoginUrl = `/api/auth/github?returnTo=${encodeURIComponent(pathname + search + hash)}`
   return (
     <Dialog
       open={modal !== null}
@@ -75,14 +87,12 @@ export function HomeDialog({
             <small>This is a demo RSVP. No real reservation is made.</small>
           </div>
         )}
-        {modal === 'signin' && (
-          <Button asChild className="bg-[#24292f] text-white hover:bg-[#32383f] hover:text-white">
-            <a href={githubLoginUrl}>
-              <GitHubIcon className="size-5" />
-              Continue with GitHub
-            </a>
-          </Button>
+        {modal === 'signin' && authError && (
+          <p role="alert" className="text-sm text-destructive">
+            {authErrorMessages[authError] ?? 'Sign-in failed. Please try again.'}
+          </p>
         )}
+        {modal === 'signin' && <GitHubSignInButton returnTo={pathname + search + hash} />}
         {modal === 'location' && (
           <div className="flex flex-col gap-3">
             {['Miami', 'Miami Beach', 'Fort Lauderdale'].map((location) => (

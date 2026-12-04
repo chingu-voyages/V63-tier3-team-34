@@ -52,6 +52,7 @@ const event: Event = {
   admissionPrice: null,
   isPublic: false,
   rsvpEnabled: true,
+  isSample: false,
   createdAt: new Date('2026-11-12T00:00:00Z'),
   updatedAt: new Date('2026-11-12T00:00:00Z'),
 }
