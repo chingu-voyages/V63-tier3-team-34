@@ -92,6 +92,55 @@ export const shareTokenParamsSchema = z.object({
   shareToken: z.string().min(1),
 })
 
+export const eventStatuses = ['upcoming', 'ongoing', 'past'] as const
+export type EventStatus = (typeof eventStatuses)[number]
+
+export const DEFAULT_PAGE_SIZE = 20
+export const MAX_PAGE_SIZE = 100
+// Far more pages than anyone has; keeps the row offset a number the database accepts.
+const MAX_PAGE = 1_000_000
+
+const pageError = { error: 'page must be a whole number of at least 1' }
+const pageSizeError = { error: `pageSize must be a whole number from 1 to ${MAX_PAGE_SIZE}` }
+
+// A query string only holds text: a key given with no value (`?status=`) means the same as leaving it out.
+const blankToUndefined = (value: unknown): unknown => (value === '' ? undefined : value)
+
+/** The query string of the event list: which page, and which events to leave out. */
+export const listEventsQuerySchema = z.object({
+  page: z.preprocess(
+    blankToUndefined,
+    z.coerce
+      .number(pageError)
+      .int(pageError)
+      .min(1, pageError)
+      .max(MAX_PAGE, { error: `page must be at most ${MAX_PAGE}` })
+      .default(1),
+  ),
+  pageSize: z.preprocess(
+    blankToUndefined,
+    z.coerce
+      .number(pageSizeError)
+      .int(pageSizeError)
+      .min(1, pageSizeError)
+      .max(MAX_PAGE_SIZE, pageSizeError)
+      .default(DEFAULT_PAGE_SIZE),
+  ),
+  status: z.preprocess(
+    blankToUndefined,
+    z
+      .enum(eventStatuses, { error: `status must be one of ${eventStatuses.join(', ')}` })
+      .optional(),
+  ),
+  // Matched against the title. Blank means no search.
+  search: z
+    .string({ error: 'search must be a string' })
+    .trim()
+    .max(100, { error: 'search must be at most 100 characters' })
+    .transform((value) => value || undefined)
+    .optional(),
+})
+
 // Unknown keys (id, shareToken, timestamps) are stripped, so a client cannot set them. Guests are
 // not part of the event: they are invited through the invitations endpoints. Fields
 // left out of a create fall back to the column defaults in db/schema.ts.
@@ -144,5 +193,6 @@ export const updateEventSchema = z
     error: `at least one of ${Object.keys(updatableFields).join(', ')} is required`,
   })
 
+export type ListEventsQuery = z.infer<typeof listEventsQuerySchema>
 export type CreateEventInput = z.infer<typeof createEventSchema>
 export type UpdateEventInput = z.infer<typeof updateEventSchema>

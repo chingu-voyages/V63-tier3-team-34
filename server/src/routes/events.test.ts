@@ -5,7 +5,8 @@ import type { Event, User } from '../db/schema.js'
 vi.mock('../db/events-repo.js', () => ({
   createEvent: vi.fn(),
   findEventById: vi.fn(),
-  findEventsByHostId: vi.fn(),
+  findEventsPageByHostId: vi.fn(),
+  countEventsByStatus: vi.fn(),
   findEventByShareToken: vi.fn(),
   updateEvent: vi.fn(),
   deleteEvent: vi.fn(),
@@ -18,7 +19,8 @@ vi.mock('../db/sessions-repo.js', () => ({
 const {
   createEvent,
   findEventById,
-  findEventsByHostId,
+  findEventsPageByHostId,
+  countEventsByStatus,
   findEventByShareToken,
   updateEvent,
   deleteEvent,
@@ -61,7 +63,10 @@ const sample: Event = {
 beforeEach(() => {
   vi.mocked(createEvent).mockReset()
   vi.mocked(findEventById).mockReset()
-  vi.mocked(findEventsByHostId).mockReset()
+  vi.mocked(findEventsPageByHostId).mockReset().mockResolvedValue({ events: [], total: 0 })
+  vi.mocked(countEventsByStatus)
+    .mockReset()
+    .mockResolvedValue({ all: 0, upcoming: 0, ongoing: 0, past: 0 })
   vi.mocked(findEventByShareToken).mockReset()
   vi.mocked(updateEvent).mockReset()
   vi.mocked(deleteEvent).mockReset()
@@ -318,22 +323,33 @@ describe('POST /api/events', () => {
 })
 
 describe('GET /api/events', () => {
+  const listEvents = (query = '') =>
+    request(app).get(`/api/events${query}`).set('Cookie', sessionCookie)
+
   it('rejects a request without a session cookie', async () => {
     const res = await request(app).get('/api/events')
     expect(res.status).toBe(401)
     expect(res.body).toEqual({ error: 'Authentication required' })
-    expect(findEventsByHostId).not.toHaveBeenCalled()
+    expect(findEventsPageByHostId).not.toHaveBeenCalled()
+    expect(countEventsByStatus).not.toHaveBeenCalled()
   })
 
-  it('returns the events the logged-in user hosts', async () => {
+  it('returns the first page of the events the logged-in user hosts', async () => {
     const later: Event = {
       ...sample,
       id: '2f0c6a55-0a4e-4f0b-9a3e-6d1b8a7c5e21',
       title: 'Retro',
       startsAt: new Date('2026-12-15T18:00:00Z'),
     }
-    vi.mocked(findEventsByHostId).mockResolvedValue([sample, later])
-    const res = await request(app).get('/api/events').set('Cookie', sessionCookie)
+    vi.mocked(findEventsPageByHostId).mockResolvedValue({ events: [sample, later], total: 45 })
+    vi.mocked(countEventsByStatus).mockResolvedValue({
+      all: 60,
+      upcoming: 40,
+      ongoing: 5,
+      past: 15,
+    })
+
+    const res = await listEvents()
     expect(res.status).toBe(200)
     expect(res.body.events.map((event: { id: string }) => event.id)).toEqual([sample.id, later.id])
     expect(res.body.events[0]).toMatchObject({
@@ -342,22 +358,88 @@ describe('GET /api/events', () => {
       shareToken: sample.shareToken,
       startsAt: '2026-12-01T18:00:00.000Z',
     })
-    expect(findEventsByHostId).toHaveBeenCalledWith(host.id)
+    expect(res.body.pagination).toEqual({ page: 1, pageSize: 20, total: 45, totalPages: 3 })
+    expect(res.body.counts).toEqual({ all: 60, upcoming: 40, ongoing: 5, past: 15 })
+
+    // No filter, the default page size, and one moment in time for the list and the counts.
+    const [hostId, filter, page, now] = vi.mocked(findEventsPageByHostId).mock.calls[0]!
+    expect(hostId).toBe(host.id)
+    expect(filter).toEqual({ status: undefined, search: undefined })
+    expect(page).toEqual({ limit: 20, offset: 0 })
+    expect(countEventsByStatus).toHaveBeenCalledExactlyOnceWith(host.id, now)
   })
 
-  it('ignores a hostId in the query string', async () => {
-    vi.mocked(findEventsByHostId).mockResolvedValue([])
-    await request(app)
-      .get('/api/events?hostId=11111111-1111-4111-8111-111111111111')
-      .set('Cookie', sessionCookie)
-    expect(findEventsByHostId).toHaveBeenCalledExactlyOnceWith(host.id)
-  })
-
-  it('returns an empty list for a user with no events', async () => {
-    vi.mocked(findEventsByHostId).mockResolvedValue([])
-    const res = await request(app).get('/api/events').set('Cookie', sessionCookie)
+  it('passes the page, page size, status and search on', async () => {
+    vi.mocked(findEventsPageByHostId).mockResolvedValue({ events: [sample], total: 31 })
+    const res = await listEvents('?page=3&pageSize=12&status=upcoming&search=%20Kick%20off%20')
     expect(res.status).toBe(200)
-    expect(res.body).toEqual({ events: [] })
+    expect(res.body.pagination).toEqual({ page: 3, pageSize: 12, total: 31, totalPages: 3 })
+    const [, filter, page] = vi.mocked(findEventsPageByHostId).mock.calls[0]!
+    expect(filter).toEqual({ status: 'upcoming', search: 'Kick off' })
+    expect(page).toEqual({ limit: 12, offset: 24 })
+  })
+
+  it('treats parameters that are given without a value as left out', async () => {
+    const res = await listEvents('?page=&pageSize=&status=&search=')
+    expect(res.status).toBe(200)
+    const [, filter, page] = vi.mocked(findEventsPageByHostId).mock.calls[0]!
+    expect(filter).toEqual({ status: undefined, search: undefined })
+    expect(page).toEqual({ limit: 20, offset: 0 })
+  })
+
+  it('returns an empty first page for a user with no events', async () => {
+    const res = await listEvents()
+    expect(res.status).toBe(200)
+    expect(res.body).toEqual({
+      events: [],
+      pagination: { page: 1, pageSize: 20, total: 0, totalPages: 0 },
+      counts: { all: 0, upcoming: 0, ongoing: 0, past: 0 },
+    })
+  })
+
+  it('returns no events, not an error, for a page past the last one', async () => {
+    vi.mocked(findEventsPageByHostId).mockResolvedValue({ events: [], total: 45 })
+    const res = await listEvents('?page=9')
+    expect(res.status).toBe(200)
+    expect(res.body.events).toEqual([])
+    expect(res.body.pagination).toEqual({ page: 9, pageSize: 20, total: 45, totalPages: 3 })
+  })
+
+  it("only ever lists the caller's own events, whatever the query string says", async () => {
+    await listEvents('?hostId=11111111-1111-4111-8111-111111111111')
+    expect(vi.mocked(findEventsPageByHostId).mock.calls[0]![0]).toBe(host.id)
+    expect(vi.mocked(countEventsByStatus).mock.calls[0]![0]).toBe(host.id)
+  })
+
+  it.each([
+    ['?page=0', 'page must be a whole number of at least 1'],
+    ['?page=-1', 'page must be a whole number of at least 1'],
+    ['?page=1.5', 'page must be a whole number of at least 1'],
+    ['?page=abc', 'page must be a whole number of at least 1'],
+    ['?page=1&page=2', 'page must be a whole number of at least 1'],
+    ['?page=1000001', 'page must be at most 1000000'],
+    ['?pageSize=0', 'pageSize must be a whole number from 1 to 100'],
+    ['?pageSize=101', 'pageSize must be a whole number from 1 to 100'],
+    ['?pageSize=ten', 'pageSize must be a whole number from 1 to 100'],
+    ['?status=cancelled', 'status must be one of upcoming, ongoing, past'],
+    ['?status=Upcoming', 'status must be one of upcoming, ongoing, past'],
+    [`?search=${'x'.repeat(101)}`, 'search must be at most 100 characters'],
+    ['?search=a&search=b', 'search must be a string'],
+  ])('rejects %s', async (query, message) => {
+    const res = await listEvents(query)
+    expect(res.status).toBe(400)
+    expect(res.body).toEqual({ error: 'Validation failed', details: [message] })
+    expect(findEventsPageByHostId).not.toHaveBeenCalled()
+  })
+
+  it('reports every invalid parameter at once', async () => {
+    const res = await listEvents('?page=0&pageSize=500&status=soon')
+    expect(res.status).toBe(400)
+    expect(res.body.details).toEqual([
+      'page must be a whole number of at least 1',
+      'pageSize must be a whole number from 1 to 100',
+      'status must be one of upcoming, ongoing, past',
+    ])
   })
 })
 

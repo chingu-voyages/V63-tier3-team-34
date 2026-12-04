@@ -21,7 +21,7 @@ If you are an AI assistant reading this: treat it as the complete API. Do not us
 | `GET`    | `/api/auth/me`                              | Get the logged-in user, if any     | `200` + user                 |
 | `POST`   | `/api/auth/logout`                          | Log out                            | `204`, no body               |
 | `POST`   | `/api/events`                               | Create an event (login needed)     | `201` + event                |
-| `GET`    | `/api/events`                               | List the logged-in user's events   | `200` + events               |
+| `GET`    | `/api/events`                               | List the logged-in user's events   | `200` + a page of events     |
 | `GET`    | `/api/events/:id`                           | Get one event by its id            | `200` + event                |
 | `GET`    | `/api/events/share/:shareToken`             | Get one event by its share code    | `200` + event                |
 | `PATCH`  | `/api/events/:id`                           | Change an event (host only)        | `200` + event                |
@@ -40,7 +40,7 @@ Things that do **not** exist:
 - No endpoint lists everyone's events, other users' events or public events. `GET /api/events` returns only the events the logged-in user hosts.
 - No endpoint lists the events a logged-in user is invited to.
 - No `PUT`. Updates use `PATCH`.
-- No pagination, search, filtering or sorting.
+- No paging, search or filtering anywhere except `GET /api/events`, and no choice of sort order there: the list is always earliest start first.
 - No image upload. An event stores a link to an image (`imageUrl`), not the image file.
 - No `guestEmails` on an event. Guests are invited through the invitations endpoints; a `guestEmails` field sent when creating or changing an event is ignored.
 - No invitation emails: inviting a guest only stores the invitation. The host has to pass on the guest's link.
@@ -338,6 +338,10 @@ Validation messages you can get in `details`:
 - `status must be accepted or declined`
 - `firstName must be a string`, `firstName must be at most 100 characters` (same for `lastName`)
 - `provider must be one of github`
+- `page must be a whole number of at least 1`, `page must be at most 1000000`
+- `pageSize must be a whole number from 1 to 100`
+- `status must be one of upcoming, ongoing, past`
+- `search must be at most 100 characters`, `search must be a string` (when `search` is given twice)
 - `at least one of title, startsAt, endsAt, description, location, eventType, imageUrl, maxGuests, admissionPrice, isPublic, rsvpEnabled is required` (`PATCH` only)
 - `Request body must be a JSON object`
 
@@ -469,21 +473,54 @@ Errors: `401` if nobody is logged in (checked before the body is validated), `40
 
 ### `GET /api/events`
 
-Returns the events the logged-in user hosts (`hostId` is their user id), earliest `startsAt` first. **Needs a login.** Events the user is only invited to are not in the list.
+Returns one page of the events the logged-in user hosts (`hostId` is their user id), earliest `startsAt` first. **Needs a login.** Events the user is only invited to are not in the list.
 
-- No request body and no query parameters. There is no paging, search or filtering: filter and sort on the client.
+Query parameters, all optional:
+
+| Parameter  | Default | Meaning                                                                                                 |
+| ---------- | ------- | ------------------------------------------------------------------------------------------------------- |
+| `page`     | `1`     | Which page, starting at 1                                                                               |
+| `pageSize` | `20`    | Events per page, from 1 to 100                                                                          |
+| `status`   | (all)   | `upcoming`, `ongoing` or `past`: only events with that status                                           |
+| `search`   | (none)  | Only events whose `title` contains this text. Case does not matter; leading and trailing spaces are cut |
+
+Example: `/api/events?page=2&pageSize=12&status=upcoming&search=gala`. Build the query string with `URLSearchParams` so the search text is encoded. A parameter with no value (`?search=`) counts as left out.
+
+**Status.** The event object has no status field; the server works it out from the times when it filters and counts, and the client has to use the same rule to show a status:
+
+- `upcoming`: `startsAt` is in the future.
+- `past`: the event has ended.
+- `ongoing`: it has started and not ended.
+- An event with no `endsAt` is taken to end 24 hours after `startsAt`.
 
 Response `200`:
 
 ```json
-{ "events": [] }
+{
+  "events": [],
+  "pagination": { "page": 2, "pageSize": 12, "total": 31, "totalPages": 3 },
+  "counts": { "all": 60, "upcoming": 40, "ongoing": 5, "past": 15 }
+}
 ```
 
-`events` is an array of event objects; it is empty when the user has no events. The event object has no status field: an event is upcoming when `startsAt` is in the future, past when `endsAt` is in the past, and ongoing in between.
+- `events`: the event objects on this page. Empty when nothing matches.
+- `pagination.total`: how many events match `status` and `search`, over all pages. `totalPages` is `0` when nothing matches.
+- `counts`: how many events the user hosts in total and by status. `status` and `search` do **not** change these numbers, so they can label status tabs or counters while a filter is on.
+- A `page` past the last one is not an error: `events` is empty and `pagination` still says how many pages there are.
+
+```ts
+export type EventStatus = 'upcoming' | 'ongoing' | 'past'
+
+export interface EventList {
+  events: Event[]
+  pagination: { page: number; pageSize: number; total: number; totalPages: number }
+  counts: { all: number; upcoming: number; ongoing: number; past: number }
+}
+```
 
 In development the list is not empty for long: see [Sample data](#sample-data).
 
-Errors: `401` if nobody is logged in.
+Errors: `401` if nobody is logged in, `400` if a query parameter is invalid.
 
 ### `GET /api/events/:id`
 
