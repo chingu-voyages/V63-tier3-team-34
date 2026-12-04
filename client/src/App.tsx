@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { BrowserRouter, Link, Route, Routes, useLocation } from 'react-router-dom'
+import { BrowserRouter, Link, Route, Routes, useLocation, useSearchParams } from 'react-router-dom'
 import { EventsPage } from '@/pages/EventsPage'
 import { EventDetailsPage } from '@/pages/EventDetailsPage'
 import { Header } from '@/components/home/Header'
@@ -12,16 +12,25 @@ import { CallToActionSection } from '@/components/home/CallToActionSection'
 import { Footer } from '@/components/home/Footer'
 import { HomeDialog } from '@/components/home/HomeDialog'
 import EventDashboard from '@/components/dashboard/EventDashboard'
+import { AuthProvider } from '@/components/auth/AuthProvider'
+import { RequireAuth } from '@/components/auth/RequireAuth'
 import { useAuth } from '@/lib/auth'
 
 function App() {
   return (
-    <BrowserRouter>
-      <Routes>
-        <Route path="/eventdashboard" element={<EventDashboard />} />
-        <Route path="*" element={<AppContent />} />
-      </Routes>
-    </BrowserRouter>
+    <AuthProvider>
+      <BrowserRouter>
+        <Routes>
+          {/* Hosts only: creating and managing events needs a login. */}
+          <Route
+            path="/eventdashboard"
+            element={<RequireAuth>{(user) => <EventDashboard account={user} />}</RequireAuth>}
+          />
+          {/* Everything else is open to visitors who are not signed in. */}
+          <Route path="*" element={<AppContent />} />
+        </Routes>
+      </BrowserRouter>
+    </AuthProvider>
   )
 }
 
@@ -32,7 +41,22 @@ function AppContent() {
     else window.scrollTo?.(0, 0)
   }, [pathname, hash])
   const [menuOpen, setMenuOpen] = useState(false)
-  const [modal, setModal] = useState<string | null>(null)
+  // A login that failed comes back as /?authError=<code>: open the sign-in dialog with the reason.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const [authError, setAuthError] = useState(() => searchParams.get('authError'))
+  const [modal, setModalState] = useState<string | null>(authError ? 'signin' : null)
+  const setModal = (next: string | null) => {
+    setModalState(next)
+    setAuthError(null)
+  }
+  useEffect(() => {
+    if (!searchParams.has('authError')) return
+    // Taken out of the address bar so that a reload, or the returnTo of the next attempt, does
+    // not bring the message back.
+    const rest = new URLSearchParams(searchParams)
+    rest.delete('authError')
+    setSearchParams(rest, { replace: true })
+  }, [searchParams, setSearchParams])
   const [city, setCity] = useState('Miami')
   const [joined, setJoined] = useState<string[]>([])
   const { user, logout } = useAuth()
@@ -58,12 +82,12 @@ function AppContent() {
             path="/"
             element={
               <>
-                <HeroSection joined={joined} rsvp={rsvp} setModal={setModal} signedIn={!!user} />
+                <HeroSection joined={joined} rsvp={rsvp} setModal={setModal} user={user} />
                 <StatsSection />
                 <EventsSection city={city} joined={joined} rsvp={rsvp} setModal={setModal} />
                 <HowItWorksSection />
                 <FeaturesSection />
-                <CallToActionSection setModal={setModal} />
+                <CallToActionSection setModal={setModal} signedIn={!!user} />
               </>
             }
           />
@@ -95,6 +119,7 @@ function AppContent() {
       <HomeDialog
         modal={modal}
         setModal={setModal}
+        authError={authError}
         city={city}
         setCity={setCity}
         joined={joined}

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { createContext, useContext } from 'react'
 
 /** The logged-in user, as returned by GET /api/auth/me. */
 export interface User {
@@ -10,39 +10,26 @@ export interface User {
   createdAt: string
 }
 
-async function fetchCurrentUser(): Promise<User | null> {
-  try {
-    const response = await fetch('/api/auth/me')
-    if (!response.ok) return null
-    return ((await response.json()) as { user: User | null }).user
-  } catch {
-    // The server being unreachable should not break the page; show it as signed out.
-    return null
-  }
+export interface Auth {
+  /** `undefined` until the server has answered, then the user or `null`. */
+  user: User | null | undefined
+  /** Resolves to whether the session was ended. */
+  logout: () => Promise<boolean>
 }
+
+/** Filled in by `<AuthProvider>` (components/auth/AuthProvider.tsx), which wraps the whole app. */
+export const AuthContext = createContext<Auth | null>(null)
 
 /**
- * Who is signed in. `user` is `undefined` until the server has answered, then the user or `null`.
- * The session itself lives in an HttpOnly cookie that the browser sends on its own, so there is
- * no token to store here.
+ * Who is signed in. The session itself lives in an HttpOnly cookie that the browser sends on its
+ * own, so there is no token to store here.
  */
-export function useAuth(): { user: User | null | undefined; logout: () => Promise<void> } {
-  const [user, setUser] = useState<User | null | undefined>(undefined)
-
-  useEffect(() => {
-    let cancelled = false
-    void fetchCurrentUser().then((current) => {
-      if (!cancelled) setUser(current)
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [])
-
-  const logout = async () => {
-    const response = await fetch('/api/auth/logout', { method: 'POST' })
-    if (response.ok) setUser(null)
-  }
-
-  return { user, logout }
+export function useAuth(): Auth {
+  const auth = useContext(AuthContext)
+  if (!auth) throw new Error('useAuth needs an <AuthProvider> above it')
+  return auth
 }
+
+/** Where to send the browser to log in. `returnTo` is the client path to come back to. */
+export const githubLoginUrl = (returnTo: string): string =>
+  `/api/auth/github?returnTo=${encodeURIComponent(returnTo)}`

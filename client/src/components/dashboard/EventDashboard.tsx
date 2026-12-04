@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import {
   CalendarDays,
   LayoutDashboard,
@@ -13,7 +13,7 @@ import {
   // Clock,
   CheckCircle2,
   PlayCircle,
-  ChevronDown,
+  LogOut,
   // ArrowRight,
   Mail,
   Search,
@@ -31,10 +31,15 @@ import type { Attendee } from '../../types/event'
 import EventDetails from './EventDetails'
 import MyInvitations from './Invitations'
 import type { Event, InvitationResponse } from '../../types/event'
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
+import { useAuth, type User } from '@/lib/auth'
 
 type EventFilter = 'All' | 'Upcoming' | 'Ongoing' | 'Past'
 
-export default function EventsDashboard() {
+/** Hosts only: App.tsx wraps this page in `<RequireAuth>`, which passes in the signed-in user. */
+export default function EventsDashboard({ account }: { account: User }) {
+  const { logout } = useAuth()
+  const navigate = useNavigate()
   const [events, setEvents] = useState<Event[]>(exampleEvents)
 
   const [selectedEvent, setSelectedEvent] = useState<Event | null>(null)
@@ -50,14 +55,19 @@ export default function EventsDashboard() {
 
   const EVENTS_PER_PAGE = 12
 
+  // The events below are still example data whose attendees have numeric ids, so the signed-in
+  // account answers invitations under a stand-in id until events come from the API.
   const user = {
     id: 428,
-    firstName: 'First',
-    lastName: 'Last',
-    email: 'example@email.com',
-    role: 'User',
-    invitations: [2, 8, 10, 14, 18, 20],
-    attending: [],
+    firstName: account.firstName,
+    lastName: account.lastName,
+    email: account.email,
+  }
+  const fullName = `${account.firstName} ${account.lastName}`.trim()
+
+  const handleLogout = async () => {
+    // The dashboard is for signed-in users only, so logging out leaves it.
+    if (await logout()) navigate('/')
   }
 
   const handleSave = (updatedEvent: EventData) => {
@@ -275,7 +285,8 @@ export default function EventsDashboard() {
 
       {/* Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex w-56 flex-col border-r border-indigo-100 bg-white px-4 py-6 transition-transform lg:static lg:translate-x-0 ${
+        // Pinned to the screen at every size, so the account and Log out at the bottom stay in reach.
+        className={`fixed inset-y-0 left-0 z-50 flex w-56 flex-col overflow-y-auto border-r border-indigo-100 bg-white px-4 py-6 transition-transform lg:sticky lg:h-screen lg:shrink-0 lg:self-start lg:translate-x-0 ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
@@ -409,19 +420,31 @@ export default function EventsDashboard() {
           </div>
         </div>
 
-        {/* User profile */}
+        {/* Signed-in user */}
         <div className="flex items-center gap-3 border-t border-indigo-100 pt-5">
-          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-amber-100 text-sm font-bold text-amber-800">
-            {user.firstName.slice(0, 1)}
-            {user.lastName.slice(0, 1)}
-          </div>
+          <Avatar className="size-10">
+            {account.avatarUrl && <AvatarImage src={account.avatarUrl} alt="" />}
+            <AvatarFallback className="bg-amber-100 text-sm font-bold text-amber-800">
+              {(account.firstName.slice(0, 1) + account.lastName.slice(0, 1)).toUpperCase()}
+            </AvatarFallback>
+          </Avatar>
 
           <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-semibold">{user.firstName + ' ' + user.lastName}</p>
-            <p className="text-xs text-slate-500">{user.role}</p>
+            <p className="truncate text-sm font-semibold">{fullName}</p>
+            <p className="truncate text-xs text-slate-500" title={account.email}>
+              {account.email}
+            </p>
           </div>
 
-          <ChevronDown size={16} className="text-slate-400" />
+          <button
+            type="button"
+            onClick={handleLogout}
+            aria-label="Log out"
+            title="Log out"
+            className="rounded-lg p-2 text-slate-400 transition hover:bg-indigo-50 hover:text-indigo-700"
+          >
+            <LogOut size={16} />
+          </button>
         </div>
       </aside>
 

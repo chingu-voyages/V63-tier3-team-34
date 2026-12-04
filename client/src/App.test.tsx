@@ -33,10 +33,71 @@ describe('App', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
   })
-  it('renders the events dashboard', () => {
+  it('renders the events dashboard for a signed-in user', async () => {
+    stubServer(ada)
     window.history.replaceState({}, '', '/eventdashboard')
     render(<App />)
+    expect(await screen.findByRole('heading', { level: 1, name: 'Events Dashboard' })).toBeTruthy()
+    expect(screen.getByText('Ada Lovelace')).toBeTruthy()
+    expect(screen.getByText('ada@example.com')).toBeTruthy()
+  })
+
+  it('asks a visitor to sign in instead of showing the dashboard', async () => {
+    window.history.replaceState({}, '', '/eventdashboard')
+    render(<App />)
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Sign in to open your dashboard' }),
+    ).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Events Dashboard' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Continue with GitHub' }).getAttribute('href')).toBe(
+      '/api/auth/github?returnTo=%2Feventdashboard',
+    )
+    fireEvent.click(screen.getByRole('link', { name: 'Back to home' }))
+    expect(window.location.pathname).toBe('/')
+  })
+
+  it('shows neither the dashboard nor the sign-in prompt until the server has answered', async () => {
+    let answer!: (response: Response) => void
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise<Response>((resolve) => (answer = resolve))),
+    )
+    window.history.replaceState({}, '', '/eventdashboard')
+    render(<App />)
+    expect(screen.getByRole('status', { name: 'Checking whether you are signed in' })).toBeTruthy()
+    expect(screen.queryByRole('heading')).toBeNull()
+    answer(Response.json({ user: ada }))
+    expect(await screen.findByRole('heading', { name: 'Events Dashboard' })).toBeTruthy()
+  })
+
+  it('logs out of the dashboard and goes back to the homepage', async () => {
+    const fetchMock = stubServer(ada)
+    window.history.replaceState({}, '', '/eventdashboard')
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Log out' }))
+    expect(await screen.findByRole('button', { name: 'Sign In' })).toBeTruthy()
+    expect(fetchMock).toHaveBeenCalledWith('/api/auth/logout', { method: 'POST' })
+    expect(window.location.pathname).toBe('/')
+  })
+
+  it('stays on the dashboard when the logout request fails', async () => {
+    const fetchMock = stubServer(ada)
+    window.history.replaceState({}, '', '/eventdashboard')
+    render(<App />)
+    const logout = await screen.findByRole('button', { name: 'Log out' })
+    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    fireEvent.click(logout)
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+    expect(screen.getByRole('heading', { name: 'Events Dashboard' })).toBeTruthy()
+    expect(window.location.pathname).toBe('/eventdashboard')
+  })
+
+  it('opens the dashboard from the homepage without asking the server again', async () => {
+    const fetchMock = stubServer(ada)
+    render(<App />)
+    fireEvent.click(await screen.findByRole('link', { name: 'Dashboard' }))
     expect(screen.getByRole('heading', { level: 1, name: 'Events Dashboard' })).toBeTruthy()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   it('renders the homepage sections', () => {
@@ -85,6 +146,49 @@ describe('App', () => {
     expect(screen.getByRole('link', { name: 'Go to dashboard' }).getAttribute('href')).toBe(
       '/eventdashboard',
     )
+    expect(screen.getByRole('link', { name: 'Dashboard' }).getAttribute('href')).toBe(
+      '/eventdashboard',
+    )
+    expect(screen.getByRole('link', { name: 'Create an event' }).getAttribute('href')).toBe(
+      '/eventdashboard',
+    )
+  })
+
+  it('offers no way into the dashboard to a visitor and asks them to sign in to host', async () => {
+    render(<App />)
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Sign In' }).className).not.toContain('invisible'),
+    )
+    expect(screen.queryByRole('link', { name: 'Dashboard' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Go to dashboard' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Create an event' }))
+    expect(screen.getByRole('dialog', { name: 'Welcome to EventAI' })).toBeTruthy()
+  })
+
+  it('explains a failed sign-in and offers to try again', async () => {
+    window.history.replaceState({}, '', '/?authError=access_denied')
+    render(<App />)
+    const dialog = screen.getByRole('dialog', { name: 'Welcome to EventAI' })
+    expect(within(dialog).getByRole('alert').textContent).toBe('The GitHub sign-in was cancelled.')
+    // The code is taken out of the URL, so the next attempt does not come back to it.
+    await waitFor(() => expect(window.location.search).toBe(''))
+    expect(
+      within(dialog).getByRole('link', { name: 'Continue with GitHub' }).getAttribute('href'),
+    ).toBe('/api/auth/github?returnTo=%2F')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    fireEvent.click(screen.getByRole('button', { name: 'Sign In' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('offers Dashboard in the mobile navigation', async () => {
+    stubServer(ada)
+    render(<App />)
+    await screen.findByRole('img', { name: 'Signed in as Ada Lovelace' })
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle navigation' }))
+    const navigation = screen.getByRole('dialog', { name: 'EventAI' })
+    fireEvent.click(within(navigation).getByRole('link', { name: 'Dashboard' }))
+    expect(window.location.pathname).toBe('/eventdashboard')
   })
 
   it('logs out and goes back to the sign-in buttons', async () => {

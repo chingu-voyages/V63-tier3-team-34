@@ -14,17 +14,19 @@ import { Button } from '@/components/ui/button'
 import { featuredEvent, heroContent } from '@/data/events'
 import { Avatars } from './Avatars'
 import { Dispatch } from './Dispatch'
+import type { User } from '@/lib/auth'
 
 export function HeroSection({
   joined,
   rsvp,
   setModal,
-  signedIn,
+  user,
 }: {
   joined: string[]
   rsvp: (id: string) => void
   setModal: (modal: string) => void
-  signedIn: boolean
+  /** `undefined` while the app is still finding out whether someone is signed in. */
+  user: User | null | undefined
 }) {
   return (
     <section className="grid grid-cols-[1.18fr_1fr] items-center gap-22.5 py-11.5 max-[1150px]:gap-8.75 max-[850px]:grid-cols-2 max-[850px]:gap-6.25 max-[580px]:grid-cols-1 max-[580px]:gap-8 max-[580px]:py-9 mx-auto w-full max-w-7xl px-7 max-[850px]:px-5.5">
@@ -51,14 +53,20 @@ export function HeroSection({
           <Button size="lg" onClick={() => setModal('demo')}>
             <Sparkles /> Try Demo — Guest
           </Button>
-          {signedIn ? (
+          {user ? (
             <Button size="lg" variant="outline" asChild>
               <Link to="/eventdashboard">
                 Go to dashboard <ArrowRight />
               </Link>
             </Button>
           ) : (
-            <Button size="lg" variant="outline" onClick={() => setModal('signin')}>
+            <Button
+              size="lg"
+              variant="outline"
+              // Hidden until that is known, so a signed-in user does not see it flash by.
+              className={user === undefined ? 'invisible' : ''}
+              onClick={() => setModal('signin')}
+            >
               Sign In / Register <ArrowRight />
             </Button>
           )}
