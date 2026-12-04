@@ -6,7 +6,7 @@ type EventStatus = 'Upcoming' | 'Ongoing' | 'Past'
 interface Event {
   id: string
   title: string
-  admissionPrice: number
+  admissionPrice: number | null
   maxGuests: number | null
   date: string
   time: string
@@ -62,7 +62,7 @@ export default function EventCard({ event }: EventCardProps) {
           <div>
             <div className="mt-2 flex items-center gap-2 text-xs text-slate-500">
               <DollarSign size={14} className="shrink-0 text-indigo-600" />
-              {event.admissionPrice === 0 ? (
+              {!event.admissionPrice ? (
                 <span className="truncate">Admission Price: Free</span>
               ) : (
                 <span className="truncate">Admission Price: ${event.admissionPrice}</span>

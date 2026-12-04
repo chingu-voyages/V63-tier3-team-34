@@ -14,6 +14,7 @@ import {
   // Upload,
 } from 'lucide-react'
 
+import { ApiError } from '@/lib/events'
 import { exampleUsers } from './exampleUsers'
 
 export interface EventData {
@@ -24,7 +25,13 @@ export interface EventData {
   time: string
   location: string
   eventType: string
+  /** A link to the event's picture: the API stores links, not image files. */
   image?: string
+  /** `null` when left empty. */
+  maxGuests?: number | null
+  admissionPrice?: number | null
+  isPublic?: boolean
+  rsvpEnabled?: boolean
   coordinates?: {
     lat: number
     lon: number
@@ -34,7 +41,11 @@ export interface EventData {
 
 interface CreateEditEventProps {
   initialEvent?: EventData
-  onSave: (event: EventData) => void
+  /**
+   * Saves the event. While the promise is pending the form shows that it is saving; when it
+   * rejects, the form stays open and shows why (the messages of an `ApiError`).
+   */
+  onSave: (event: EventData) => Promise<void>
   onCancel: () => void
 }
 
@@ -79,7 +90,19 @@ export default function CreateEvent({ initialEvent, onSave, onCancel }: CreateEd
   const [activeTab, setActiveTab] = useState<Tab>('details')
   const [event, setEvent] = useState<EventData>(initialEvent || defaultEvent)
 
-  const [imagePreview, setImagePreview] = useState(initialEvent?.image || '')
+  // Number inputs hold text; '' is an empty field.
+  const [maxGuests, setMaxGuests] = useState(
+    initialEvent?.maxGuests != null ? String(initialEvent.maxGuests) : '',
+  )
+  const [admissionPrice, setAdmissionPrice] = useState(
+    initialEvent?.admissionPrice != null ? String(initialEvent.admissionPrice) : '',
+  )
+  const [isPublic, setIsPublic] = useState(initialEvent?.isPublic ?? true)
+  const [rsvpEnabled, setRsvpEnabled] = useState(initialEvent?.rsvpEnabled ?? true)
+  const [saving, setSaving] = useState(false)
+  const [saveErrors, setSaveErrors] = useState<string[]>([])
+  // Whether the image link could be shown; a link that does not load falls back to the icon.
+  const [imageBroken, setImageBroken] = useState(false)
   const [citySuggestions, setCitySuggestions] = useState<CitySuggestion[]>([])
   const [isSearching, setIsSearching] = useState(false)
   const [locationSelected, setLocationSelected] = useState(Boolean(initialEvent?.location))
@@ -94,8 +117,6 @@ export default function CreateEvent({ initialEvent, onSave, onCancel }: CreateEd
     lat: number
     lon: number
   } | null>(null)
-
-  const fileInputRef = useRef<HTMLInputElement>(null)
 
   const formRef = useRef<HTMLFormElement>(null)
 
@@ -173,24 +194,9 @@ export default function CreateEvent({ initialEvent, onSave, onCancel }: CreateEd
     }))
   }
 
-  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-
-    if (!file) return
-
-    if (file.size > 5 * 1024 * 1024) {
-      alert('Image must be smaller than 5MB.')
-      return
-    }
-
-    const imageUrl = URL.createObjectURL(file)
-
-    setImagePreview(imageUrl)
-    updateField('image', imageUrl)
-  }
-
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (saving) return
 
     if (!event.title.trim()) {
       alert('Please enter an event title.')
@@ -202,11 +208,27 @@ export default function CreateEvent({ initialEvent, onSave, onCancel }: CreateEd
       return
     }
 
-    onSave({
-      ...event,
-      invitedGuests,
-      coordinates: selectedCoordinates ?? undefined,
-    })
+    setSaving(true)
+    setSaveErrors([])
+    try {
+      await onSave({
+        ...event,
+        maxGuests: maxGuests === '' ? null : Number(maxGuests),
+        admissionPrice: admissionPrice === '' ? null : Number(admissionPrice),
+        isPublic,
+        rsvpEnabled,
+        invitedGuests,
+        coordinates: selectedCoordinates ?? undefined,
+      })
+    } catch (error) {
+      setSaveErrors(
+        error instanceof ApiError
+          ? error.messages
+          : ['Could not save the event. Check your connection and try again.'],
+      )
+    } finally {
+      setSaving(false)
+    }
   }
 
   const tabs = [
@@ -260,7 +282,7 @@ export default function CreateEvent({ initialEvent, onSave, onCancel }: CreateEd
 
   return (
     <div className="w-full  flex items-center justify-center">
-      <div className="w-[680px] h-[720px] rounded-2xl border border-slate-200 bg-white shadow-lg shadow-slate-200/50">
+      <div className="w-[680px] min-h-[720px] rounded-2xl border border-slate-200 bg-white shadow-lg shadow-slate-200/50">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-100 px-6 py-5">
           <div className="flex items-center gap-3">
@@ -498,60 +520,46 @@ export default function CreateEvent({ initialEvent, onSave, onCancel }: CreateEd
                 </div>
               </div>
 
-              {/* Image Upload */}
+              {/* Image: a link, because the API stores links and has no file upload */}
               <div className="flex flex-col pt-1">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  onChange={handleImageUpload}
-                  className="hidden"
-                />
-
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="group flex min-h-[190px] w-full flex-col items-center justify-center overflow-hidden rounded-xl border border-indigo-100 bg-indigo-50/70 transition hover:border-indigo-300 hover:bg-indigo-50"
-                >
-                  {imagePreview ? (
+                <div className="flex min-h-[190px] w-full flex-col items-center justify-center overflow-hidden rounded-xl border border-indigo-100 bg-indigo-50/70">
+                  {event.image && !imageBroken ? (
                     <img
-                      src={imagePreview}
+                      src={event.image}
                       alt="Event preview"
+                      onError={() => setImageBroken(true)}
                       className="h-full min-h-[190px] w-full object-cover"
                     />
                   ) : (
                     <>
-                      <ImagePlus
-                        size={34}
-                        strokeWidth={1.5}
-                        className="mb-3 text-indigo-500 transition group-hover:scale-110"
-                      />
+                      <ImagePlus size={34} strokeWidth={1.5} className="mb-3 text-indigo-500" />
 
-                      <span className="text-xs font-semibold text-slate-700">
-                        Upload an event image
+                      <span className="px-3 text-center text-xs font-semibold text-slate-700">
+                        {event.image ? 'This link does not show an image' : 'No event image yet'}
                       </span>
-
-                      <span className="mt-1 text-[10px] text-slate-400">JPG, PNG up to 5MB</span>
                     </>
                   )}
-                </button>
+                </div>
 
-                {imagePreview && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setImagePreview('')
-                      updateField('image', '')
-                    }}
-                    className="mt-2 flex items-center justify-center gap-1 text-xs text-red-500 hover:text-red-700"
-                  >
-                    <X size={13} />
-                    Remove image
-                  </button>
-                )}
+                <label className={`${labelClass} mt-3`} htmlFor="event-image-link">
+                  Image link
+                </label>
+
+                <input
+                  id="event-image-link"
+                  type="url"
+                  maxLength={2048}
+                  placeholder="https://..."
+                  value={event.image ?? ''}
+                  onChange={(e) => {
+                    updateField('image', e.target.value)
+                    setImageBroken(false)
+                  }}
+                  className={inputClass}
+                />
 
                 <p className="mt-2 text-center text-[10px] text-slate-400">
-                  Add an image to make your event stand out.
+                  Paste a link to an image that is already online.
                 </p>
               </div>
             </div>
@@ -707,7 +715,10 @@ export default function CreateEvent({ initialEvent, onSave, onCancel }: CreateEd
                     type="number"
                     required
                     min="1"
+                    step="1"
                     placeholder="e.g. 50"
+                    value={maxGuests}
+                    onChange={(e) => setMaxGuests(e.target.value)}
                     className={inputClass}
                   />
                 </div>
@@ -721,6 +732,8 @@ export default function CreateEvent({ initialEvent, onSave, onCancel }: CreateEd
                     min="0"
                     step="0.01"
                     placeholder="0 for free events"
+                    value={admissionPrice}
+                    onChange={(e) => setAdmissionPrice(e.target.value)}
                     className={inputClass}
                   />
                 </div>
@@ -741,7 +754,12 @@ export default function CreateEvent({ initialEvent, onSave, onCancel }: CreateEd
                   <p className="text-sm font-semibold text-slate-800">Public Event</p>
                   <p className="text-xs text-slate-500">Allow anyone to discover this event.</p>
                 </div>
-                <input type="checkbox" defaultChecked className="h-4 w-4 accent-indigo-600" />
+                <input
+                  type="checkbox"
+                  checked={isPublic}
+                  onChange={(e) => setIsPublic(e.target.checked)}
+                  className="h-4 w-4 accent-indigo-600"
+                />
               </label>
 
               <label className="flex items-center justify-between rounded-lg border border-slate-200 p-4">
@@ -749,8 +767,29 @@ export default function CreateEvent({ initialEvent, onSave, onCancel }: CreateEd
                   <p className="text-sm font-semibold text-slate-800">Guest Registration</p>
                   <p className="text-xs text-slate-500">Allow guests to RSVP.</p>
                 </div>
-                <input type="checkbox" defaultChecked className="h-4 w-4 accent-indigo-600" />
+                <input
+                  type="checkbox"
+                  checked={rsvpEnabled}
+                  onChange={(e) => setRsvpEnabled(e.target.checked)}
+                  className="h-4 w-4 accent-indigo-600"
+                />
               </label>
+            </div>
+          )}
+
+          {/* Why the last save did not go through */}
+          {saveErrors.length > 0 && (
+            <div
+              role="alert"
+              className="mx-6 mb-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700"
+            >
+              <p className="font-semibold">The event was not saved:</p>
+
+              <ul className="mt-1 list-disc pl-4">
+                {saveErrors.map((message) => (
+                  <li key={message}>{message}</li>
+                ))}
+              </ul>
             </div>
           )}
 
@@ -796,9 +835,10 @@ export default function CreateEvent({ initialEvent, onSave, onCancel }: CreateEd
               ) : (
                 <button
                   type="submit"
-                  className="rounded-lg bg-indigo-600 px-7 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700"
+                  disabled={saving}
+                  className="rounded-lg bg-indigo-600 px-7 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  {isEditing ? 'Save Changes' : 'Save Event'}
+                  {saving ? 'Saving...' : isEditing ? 'Save Changes' : 'Save Event'}
                 </button>
               )}
             </div>

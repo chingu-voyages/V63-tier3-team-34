@@ -13,11 +13,22 @@ import {
   XCircle,
   UserPlus,
   Search,
+  Trash2,
   X,
 } from 'lucide-react'
 
 import type { Attendee } from '../../types/event'
+import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { Skeleton } from '@/components/ui/skeleton'
+import { ApiError } from '@/lib/events'
 import type { EventData, InvitedGuest } from './CreateEvent'
 
 interface EventDetailsProps {
@@ -29,6 +40,11 @@ interface EventDetailsProps {
   }
   onEdit: () => void
   onBack: () => void
+  /**
+   * Deletes the event; the button is left out when this is. A rejected promise keeps the
+   * confirmation open and shows why (the messages of an `ApiError`).
+   */
+  onDelete?: () => Promise<void>
   availableUsers?: InvitedGuest[]
   onInviteAttendees?: (attendees: Attendee[]) => void
   onRemoveAttendee?: (attendeeId: number) => void
@@ -52,12 +68,16 @@ export default function EventDetails({
   event,
   onEdit,
   onBack,
+  onDelete,
   availableUsers = [],
   onInviteAttendees,
   onRemoveAttendee,
   onCheckInAttendee,
 }: EventDetailsProps) {
   const [isInviteModalOpen, setIsInviteModalOpen] = useState(false)
+  const [isDeleteOpen, setIsDeleteOpen] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
   const [searchTerm, setSearchTerm] = useState('')
   const [selectedUsers, setSelectedUsers] = useState<number[]>([])
 
@@ -149,6 +169,24 @@ export default function EventDetails({
     setIsInviteModalOpen(false)
   }
 
+  // Delete the event, once confirmed
+  const handleDelete = async () => {
+    if (!onDelete || deleting) return
+    setDeleting(true)
+    setDeleteError('')
+    try {
+      await onDelete()
+    } catch (error) {
+      setDeleteError(
+        error instanceof ApiError
+          ? error.messages.join(' ')
+          : 'Could not delete the event. Check your connection and try again.',
+      )
+    } finally {
+      setDeleting(false)
+    }
+  }
+
   // Remove an attendee
   const handleRemoveAttendee = (attendee: Attendee) => {
     onRemoveAttendee?.(attendee.id)
@@ -217,14 +255,61 @@ export default function EventDetails({
             <p className="mt-2 text-sm text-slate-500">Event overview and information</p>
           </div>
 
-          <button
-            onClick={onEdit}
-            className="flex shrink-0 items-center justify-center gap-2 rounded-lg bg-indigo-600 px-5 py-3 text-sm font-semibold text-white shadow-md transition hover:bg-indigo-700"
-          >
-            <Edit size={17} />
-            Edit Event
-          </button>
+          <div className="flex shrink-0 flex-wrap gap-3">
+            {onDelete && (
+              <button
+                onClick={() => {
+                  setDeleteError('')
+                  setIsDeleteOpen(true)
+                }}
+                className="flex items-center justify-center gap-2 rounded-lg border border-red-200 bg-white px-5 py-3 text-sm font-semibold text-red-600 transition hover:bg-red-50"
+              >
+                <Trash2 size={17} />
+                Delete
+              </button>
+            )}
+
+            <button
+              onClick={onEdit}
+              className="flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-5 py-3 text-sm font-semibold text-white shadow-md transition hover:bg-indigo-700"
+            >
+              <Edit size={17} />
+              Edit Event
+            </button>
+          </div>
         </div>
+
+        {/* Delete confirmation. It cannot be closed while the event is being deleted. */}
+        <Dialog
+          open={isDeleteOpen}
+          onOpenChange={(open) => {
+            if (!deleting) setIsDeleteOpen(open)
+          }}
+        >
+          <DialogContent showCloseButton={false}>
+            <DialogHeader>
+              <DialogTitle>Delete this event?</DialogTitle>
+              <DialogDescription>
+                “{event.title}” and its guest list will be removed for good. This cannot be undone.
+              </DialogDescription>
+            </DialogHeader>
+
+            {deleteError && (
+              <p role="alert" className="text-sm text-destructive">
+                {deleteError}
+              </p>
+            )}
+
+            <DialogFooter>
+              <Button variant="outline" disabled={deleting} onClick={() => setIsDeleteOpen(false)}>
+                Cancel
+              </Button>
+              <Button variant="destructive" disabled={deleting} onClick={handleDelete}>
+                {deleting ? 'Deleting...' : 'Delete event'}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
         {/* Event Information */}
         <div className="grid grid-cols-1 gap-5 p-6 sm:grid-cols-2 sm:p-8">
           {/* Date */}

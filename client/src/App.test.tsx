@@ -86,7 +86,8 @@ function listEvents(events: ApiEvent[], query: URLSearchParams): EventList {
 
 /**
  * Stands in for the server: answers /api/auth/me with `user`, lists `events` on /api/events,
- * returns one of them on /api/events/:id, and accepts a logout.
+ * returns one of them on /api/events/:id, and accepts a logout. Creating, changing and deleting
+ * an event changes the `events` array that was passed in.
  */
 function stubServer(user: typeof ada | null, events: ApiEvent[] = []) {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
@@ -95,11 +96,33 @@ function stubServer(user: typeof ada | null, events: ApiEvent[] = []) {
       if (!user) return new Response(null, { status: 401 })
       return Response.json(listEvents(events, new URLSearchParams(url.split('?')[1])))
     }
+    if (url === '/api/events' && init?.method === 'POST') {
+      const created: ApiEvent = {
+        ...gala,
+        description: null,
+        location: null,
+        endsAt: null,
+        eventType: null,
+        imageUrl: null,
+        maxGuests: null,
+        admissionPrice: null,
+        ...(JSON.parse(init.body as string) as Partial<ApiEvent>),
+        id: `11111111-1111-4111-8111-${String(events.length + 1).padStart(12, '0')}`,
+      }
+      events.push(created)
+      return Response.json(created, { status: 201 })
+    }
     if (url.startsWith('/api/events/')) {
-      const event = events.find((item) => item.id === url.slice('/api/events/'.length))
-      return event
-        ? Response.json(event)
-        : Response.json({ error: 'Event not found' }, { status: 404 })
+      const index = events.findIndex((item) => item.id === url.slice('/api/events/'.length))
+      if (index === -1) return Response.json({ error: 'Event not found' }, { status: 404 })
+      if (init?.method === 'PATCH') {
+        events[index] = { ...events[index], ...(JSON.parse(init.body as string) as ApiEvent) }
+      }
+      if (init?.method === 'DELETE') {
+        events.splice(index, 1)
+        return new Response(null, { status: 204 })
+      }
+      return Response.json(events[index])
     }
     if (url === '/api/auth/logout' && init?.method === 'POST') {
       return new Response(null, { status: 204 })
@@ -353,6 +376,228 @@ describe('App', () => {
     )
     expect(fetchMock.mock.calls.filter(([url]) => url.startsWith('/api/events?'))).toHaveLength(2)
     expect(screen.getByRole('button', { name: /Total Events/ }).textContent).toBe('1Total Events')
+  })
+
+  /** The body of the last request of that method, as the server would read it. */
+  const lastBody = (fetchMock: ReturnType<typeof stubServer>, method: string) => {
+    const call = fetchMock.mock.calls.findLast(([, init]) => init?.method === method)!
+    return { url: call[0], body: JSON.parse(call[1]!.body as string) as Record<string, unknown> }
+  }
+  const field = (placeholder: string) => screen.getByPlaceholderText(placeholder)
+  const type = (element: Element, value: string) => fireEvent.change(element, { target: { value } })
+
+  it('creates an event through the API and shows it in the list', async () => {
+    const events: ApiEvent[] = []
+    const fetchMock = stubServer(ada, events)
+    window.history.replaceState({}, '', '/eventdashboard')
+    const { container } = render(<App />)
+    await screen.findByRole('heading', { name: 'No events yet' })
+
+    fireEvent.click(screen.getByText('Create Event'))
+    type(field('Enter event title'), ' Launch Party ')
+    type(field('Tell guests about your event...'), 'Drinks and demos.')
+    type(container.querySelector('input[type="date"]')!, '2999-03-04')
+    type(container.querySelector('input[type="time"]')!, '18:30')
+    type(field('Search for a city worldwide...'), 'HQ')
+    type(screen.getByRole('combobox'), 'Workshop')
+    type(screen.getByLabelText('Image link'), 'https://images.example.com/launch.png')
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    type(field('e.g. 50'), '40')
+    type(field('0 for free events'), '12.5')
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    // "Public Event" starts ticked; this event is private.
+    fireEvent.click(screen.getAllByRole('checkbox')[0])
+    fireEvent.click(screen.getByRole('button', { name: 'Save Event' }))
+
+    expect(await screen.findByRole('heading', { name: 'Event Saved Successfully!' })).toBeTruthy()
+    expect(lastBody(fetchMock, 'POST')).toEqual({
+      url: '/api/events',
+      body: {
+        title: ' Launch Party ',
+        description: 'Drinks and demos.',
+        location: 'HQ',
+        eventType: 'Workshop',
+        startsAt: local(2999, 2, 4, 18, 30),
+        imageUrl: 'https://images.example.com/launch.png',
+        maxGuests: 40,
+        admissionPrice: 12.5,
+        isPublic: false,
+        rsvpEnabled: true,
+      },
+    })
+
+    // Back on the list, which was loaded again and now has the event and counts it.
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    const card = (await screen.findByRole('heading', { name: 'Launch Party' })).parentElement!
+    expect(within(card).getByText('Mar 04, 2999')).toBeTruthy()
+    expect(within(card).getByText('Capacity: 40')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Total Events/ }).textContent).toBe('1Total Events')
+  })
+
+  it('keeps the form open and says why when the server refuses an event', async () => {
+    const events: ApiEvent[] = []
+    const fetchMock = stubServer(ada, events)
+    window.history.replaceState({}, '', '/eventdashboard')
+    const { container } = render(<App />)
+    await screen.findByRole('heading', { name: 'No events yet' })
+    fireEvent.click(screen.getByText('Create Event'))
+    type(field('Enter event title'), 'Launch Party')
+    type(container.querySelector('input[type="date"]')!, '2999-03-04')
+    type(container.querySelector('input[type="time"]')!, '18:30')
+    type(field('Search for a city worldwide...'), 'HQ')
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+
+    fetchMock.mockImplementationOnce(async () =>
+      Response.json(
+        {
+          error: 'Validation failed',
+          details: ['imageUrl must be an http or https URL', 'title cannot be empty'],
+        },
+        { status: 400 },
+      ),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save Event' }))
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByText('imageUrl must be an http or https URL')).toBeTruthy()
+    expect(within(alert).getByText('title cannot be empty')).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Event Saved Successfully!' })).toBeNull()
+    expect(events).toHaveLength(0)
+
+    // Nothing typed was lost, and saving again works.
+    const save = screen.getByRole('button', { name: 'Save Event' }) as HTMLButtonElement
+    expect(save.disabled).toBe(false)
+    fireEvent.click(save)
+    expect(await screen.findByRole('heading', { name: 'Event Saved Successfully!' })).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(events.map((event) => event.title)).toEqual(['Launch Party'])
+    // The capacity and price were left empty.
+    expect(lastBody(fetchMock, 'POST').body).toMatchObject({
+      maxGuests: null,
+      admissionPrice: null,
+    })
+  })
+
+  it('says so when an event cannot be saved because the server is unreachable', async () => {
+    const fetchMock = stubServer(ada, [{ ...gala }])
+    window.history.replaceState({}, '', '/eventdashboard')
+    render(<App />)
+    fireEvent.click(await screen.findByRole('heading', { name: 'Annual Holiday Gala' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Event' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'Could not save the event. Check your connection and try again.',
+    )
+    expect(screen.getByRole('heading', { name: 'Edit Event' })).toBeTruthy()
+  })
+
+  it('fills the edit form from the event and saves the changes through the API', async () => {
+    const events = [{ ...gala }]
+    const fetchMock = stubServer(ada, events)
+    window.history.replaceState({}, '', '/eventdashboard')
+    const { container } = render(<App />)
+    fireEvent.click(await screen.findByRole('heading', { name: 'Annual Holiday Gala' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Event' }))
+
+    const value = (element: Element) => (element as HTMLInputElement).value
+    expect(value(field('Enter event title'))).toBe('Annual Holiday Gala')
+    expect(value(field('Tell guests about your event...'))).toBe('Dinner, awards and dancing.')
+    expect(value(container.querySelector('input[type="date"]')!)).toBe('2999-12-05')
+    expect(value(container.querySelector('input[type="time"]')!)).toBe('19:00')
+    expect(value(field('Search for a city worldwide...'))).toBe('Grand Ballroom')
+    expect(value(screen.getByRole('combobox'))).toBe('Social')
+    expect(value(screen.getByLabelText('Image link'))).toBe('https://images.example.com/gala.png')
+
+    type(field('Enter event title'), 'Winter Gala')
+    type(container.querySelector('input[type="date"]')!, '2999-12-06')
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(value(field('e.g. 50'))).toBe('30')
+    expect(value(field('0 for free events'))).toBe('50')
+    type(field('e.g. 50'), '45')
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    const [isPublic, rsvpEnabled] = screen.getAllByRole('checkbox') as HTMLInputElement[]
+    expect([isPublic.checked, rsvpEnabled.checked]).toEqual([false, true])
+    fireEvent.click(rsvpEnabled)
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+
+    expect(await screen.findByRole('heading', { name: 'Event Saved Successfully!' })).toBeTruthy()
+    expect(lastBody(fetchMock, 'PATCH')).toEqual({
+      url: `/api/events/${gala.id}`,
+      body: {
+        title: 'Winter Gala',
+        description: 'Dinner, awards and dancing.',
+        location: 'Grand Ballroom',
+        eventType: 'Social',
+        startsAt: local(2999, 11, 6, 19, 0),
+        // The event keeps its four hours.
+        endsAt: local(2999, 11, 6, 23, 0),
+        imageUrl: 'https://images.example.com/gala.png',
+        maxGuests: 45,
+        admissionPrice: 50,
+        isPublic: false,
+        rsvpEnabled: false,
+      },
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    const card = (await screen.findByRole('heading', { name: 'Winter Gala' })).parentElement!
+    expect(within(card).getByText('Dec 06, 2999')).toBeTruthy()
+    expect(within(card).getByText('Capacity: 45')).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Annual Holiday Gala' })).toBeNull()
+  })
+
+  it('deletes an event through the API once that is confirmed', async () => {
+    const events = [gala, springGala]
+    const fetchMock = stubServer(ada, events)
+    window.history.replaceState({}, '', '/eventdashboard')
+    render(<App />)
+    const deletes = () => fetchMock.mock.calls.filter(([, init]) => init?.method === 'DELETE')
+    fireEvent.click(await screen.findByRole('heading', { name: 'Annual Holiday Gala' }))
+
+    // Changing one's mind deletes nothing.
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }))
+    let dialog = screen.getByRole('dialog', { name: 'Delete this event?' })
+    expect(dialog.textContent).toContain('“Annual Holiday Gala” and its guest list')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(deletes()).toHaveLength(0)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    dialog = screen.getByRole('dialog', { name: 'Delete this event?' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete event' }))
+
+    // Back on the list, loaded again without the event.
+    expect(await screen.findByRole('heading', { name: 'Spring Gala' })).toBeTruthy()
+    expect(deletes()).toEqual([[`/api/events/${gala.id}`, { method: 'DELETE' }]])
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.queryByRole('heading', { name: 'Annual Holiday Gala' })).toBeNull()
+    expect(screen.getByRole('button', { name: /Total Events/ }).textContent).toBe('1Total Events')
+    expect(events.map((event) => event.title)).toEqual(['Spring Gala'])
+  })
+
+  it('keeps the event and says why when it cannot be deleted', async () => {
+    const events = [gala]
+    const fetchMock = stubServer(ada, events)
+    window.history.replaceState({}, '', '/eventdashboard')
+    render(<App />)
+    fireEvent.click(await screen.findByRole('heading', { name: 'Annual Holiday Gala' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }))
+    const dialog = screen.getByRole('dialog', { name: 'Delete this event?' })
+    fetchMock.mockImplementationOnce(async () =>
+      Response.json({ error: 'Only the host of this event can do that' }, { status: 403 }),
+    )
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete event' }))
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(
+      'Only the host of this event can do that',
+    )
+    expect(events).toHaveLength(1)
+    // The confirmation can be used again, and the event is still on screen behind it.
+    const confirm = within(dialog).getByRole('button', { name: 'Delete event' })
+    expect((confirm as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByRole('heading', { level: 1, name: 'Annual Holiday Gala' })).toBeTruthy()
   })
 
   it('says so when the user has no events yet', async () => {

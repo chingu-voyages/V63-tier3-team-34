@@ -33,12 +33,16 @@ import type { Event, InvitationResponse } from '../../types/event'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { useAuth, type User } from '@/lib/auth'
 import {
+  createEvent,
+  deleteEvent,
   fetchEvent,
   fetchMyEvents,
   toDashboardEvent,
   type ApiEventStatus,
   type EventList,
+  updateEvent,
 } from '@/lib/events'
+import { toEventForm, toEventInput } from './eventForm'
 
 type EventFilter = 'All' | 'Upcoming' | 'Ongoing' | 'Past'
 
@@ -208,23 +212,33 @@ export default function EventsDashboard({ account }: { account: User }) {
     if (await logout()) navigate('/')
   }
 
-  const handleSave = (updatedEvent: EventData) => {
-    setEvents((prevEvents) =>
-      prevEvents.map((event) =>
-        String(event.id) === String(updatedEvent.id)
-          ? {
-              ...event,
-              ...updatedEvent,
-              id: event.id,
-            }
-          : event,
-      ),
-    )
+  // Creating, changing and deleting go to the API. Each rejects when the server refuses, which
+  // the form or the confirmation shows; nothing below the `await` runs in that case.
 
+  /** Back to the list, loaded again: its events, order, pages and counters may all have changed. */
+  const showSavedEvents = () => {
     setSelectedEvent(null)
     setSelection('Dashboard')
+    retryLoadingEvents()
+  }
 
+  const handleCreate = async (form: EventData) => {
+    await createEvent(toEventInput(form))
+    showSavedEvents()
     setShowSuccessModal(true)
+  }
+
+  const handleUpdate = async (form: EventData) => {
+    if (!selectedEvent) return
+    await updateEvent(selectedEvent.id, toEventInput(form, selectedEvent))
+    showSavedEvents()
+    setShowSuccessModal(true)
+  }
+
+  const handleDelete = async () => {
+    if (!selectedEvent) return
+    await deleteEvent(selectedEvent.id)
+    showSavedEvents()
   }
 
   const handleCancel = () => {
@@ -892,9 +906,12 @@ export default function EventsDashboard({ account }: { account: User }) {
               eventType: selectedEvent.eventType || 'Other',
               // No guest limit: the details page leaves the capacity out.
               maxGuests: selectedEvent.maxGuests ?? undefined,
+              // No price set is shown the same way as a free event.
+              admissionPrice: selectedEvent.admissionPrice ?? 0,
             }}
             onEdit={() => setSelection('Edit Event')}
             onBack={closeEventDetails}
+            onDelete={handleDelete}
 
             availableUsers={availableUsers}
             onInviteAttendees={handleInviteAttendees}
@@ -907,20 +924,15 @@ export default function EventsDashboard({ account }: { account: User }) {
         {selection === 'Edit Event' && selectedEvent && (
           <CreateEvent
             key={selectedEvent.id}
-            initialEvent={{
-              ...selectedEvent,
-              id: String(selectedEvent.id),
-              description: selectedEvent.description || '',
-              eventType: selectedEvent.eventType || 'Other',
-            }}
-            onSave={handleSave}
+            initialEvent={toEventForm(selectedEvent)}
+            onSave={handleUpdate}
             onCancel={() => setSelection('Event Details')}
           />
         )}
 
         {/* Create Event */}
         {selection === 'Create Event' && (
-          <CreateEvent onSave={handleSave} onCancel={handleCancel} />
+          <CreateEvent onSave={handleCreate} onCancel={handleCancel} />
         )}
       </main>
       {/* Event Saved Success Modal */}

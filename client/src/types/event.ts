@@ -17,13 +17,22 @@ export interface Event {
   title: string
   description?: string
   eventType?: string
-  admissionPrice: number
+  /** `null` when the host set no price, which is shown the same way as a free event. */
+  admissionPrice: number | null
   /** `null` when the host set no limit. */
   maxGuests: number | null
   date: string
   time: string
   location: string
   status: EventStatus
+  /** What to show as the event's picture: its own image, or a stand-in when it has none. */
   image: string
   attendees?: Attendee[]
+  // The values below are kept as the API sent them, for filling in the edit form.
+  /** ISO 8601 date-times. `date` and `time` above are `startsAt` formatted for display. */
+  startsAt: string
+  endsAt: string | null
+  imageUrl: string | null
+  isPublic: boolean
+  rsvpEnabled: boolean
 }

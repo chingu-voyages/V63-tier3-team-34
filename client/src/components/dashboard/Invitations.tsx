@@ -96,7 +96,7 @@ export default function MyInvitations({
 
                       <p className="flex items-center gap-2">
                         <CircleDollarSign size={16} />
-                        {event.admissionPrice === 0 ? 'Free Admission' : `$${event.admissionPrice}`}
+                        {!event.admissionPrice ? 'Free Admission' : `$${event.admissionPrice}`}
                       </p>
                     </div>
 

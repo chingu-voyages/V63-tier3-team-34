@@ -20,6 +20,80 @@ export interface ApiEvent {
   updatedAt: string
 }
 
+/** What `POST /api/events` accepts. `PATCH /api/events/:id` takes any part of it. */
+export interface EventInput {
+  title: string
+  startsAt: string // ISO 8601 with a timezone
+  endsAt?: string | null
+  description?: string | null
+  location?: string | null
+  eventType?: string | null
+  imageUrl?: string | null
+  maxGuests?: number | null
+  admissionPrice?: number | null
+  isPublic?: boolean
+  rsvpEnabled?: boolean
+}
+
+/** A request the server refused. `messages` are ready to show to the user. */
+export class ApiError extends Error {
+  readonly status: number
+  readonly messages: string[]
+
+  constructor(status: number, messages: string[]) {
+    super(messages.join('; '))
+    this.name = 'ApiError'
+    this.status = status
+    this.messages = messages
+  }
+}
+
+/** Turns an error response (`{ error, details? }`, see "Errors" in server/AGENTS.md) into an ApiError. */
+async function toApiError(response: Response): Promise<ApiError> {
+  if (response.status === 401) {
+    return new ApiError(401, ['You are signed out. Sign in again, then retry.'])
+  }
+  const body = (await response.json().catch(() => null)) as {
+    error?: string
+    details?: string[]
+  } | null
+  // Validation errors list each problem in `details`; other errors only have `error`.
+  const messages = body?.details?.length ? body.details : body?.error ? [body.error] : []
+  return new ApiError(
+    response.status,
+    messages.length > 0 ? messages : [`The server answered with an error (${response.status}).`],
+  )
+}
+
+const jsonRequest = (method: string, body: unknown): RequestInit => ({
+  method,
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body),
+})
+
+/** Creates an event hosted by the signed-in user. Rejects with an ApiError when refused. */
+export async function createEvent(input: EventInput): Promise<ApiEvent> {
+  const response = await fetch('/api/events', jsonRequest('POST', input))
+  if (!response.ok) throw await toApiError(response)
+  return (await response.json()) as ApiEvent
+}
+
+/** Changes the given fields of an event. Rejects with an ApiError when refused. */
+export async function updateEvent(id: string, input: Partial<EventInput>): Promise<ApiEvent> {
+  const response = await fetch(`/api/events/${encodeURIComponent(id)}`, jsonRequest('PATCH', input))
+  if (!response.ok) throw await toApiError(response)
+  return (await response.json()) as ApiEvent
+}
+
+/**
+ * Deletes an event and its guest list. An event that is already gone counts as deleted.
+ * Rejects with an ApiError when refused.
+ */
+export async function deleteEvent(id: string): Promise<void> {
+  const response = await fetch(`/api/events/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  if (!response.ok && response.status !== 404) throw await toApiError(response)
+}
+
 /** The statuses `GET /api/events` can filter by. */
 export type ApiEventStatus = 'upcoming' | 'ongoing' | 'past'
 
@@ -93,8 +167,7 @@ export function toDashboardEvent(event: ApiEvent, now = new Date()): Event {
     title: event.title,
     description: event.description ?? undefined,
     eventType: event.eventType ?? undefined,
-    // No price set is shown the same way as a free event.
-    admissionPrice: event.admissionPrice ?? 0,
+    admissionPrice: event.admissionPrice,
     maxGuests: event.maxGuests,
     // In the viewer's own timezone, e.g. "Dec 05, 2026" and "7:00 PM".
     date: start.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }),
@@ -102,5 +175,10 @@ export function toDashboardEvent(event: ApiEvent, now = new Date()): Event {
     location: event.location ?? '',
     status: eventStatus(event, now),
     image: event.imageUrl ?? FALLBACK_IMAGE,
+    startsAt: event.startsAt,
+    endsAt: event.endsAt,
+    imageUrl: event.imageUrl,
+    isPublic: event.isPublic,
+    rsvpEnabled: event.rsvpEnabled,
   }
 }

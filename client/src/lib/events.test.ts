@@ -1,5 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { eventStatus, fetchEvent, fetchMyEvents, toDashboardEvent, type ApiEvent } from './events'
+import {
+  ApiError,
+  createEvent,
+  deleteEvent,
+  eventStatus,
+  fetchEvent,
+  fetchMyEvents,
+  toDashboardEvent,
+  updateEvent,
+  type ApiEvent,
+} from './events'
 
 // Built from local-time parts, so the expected dates and times hold in any timezone.
 const local = (...parts: [number, number, number, number?, number?]) =>
@@ -92,6 +102,11 @@ describe('toDashboardEvent', () => {
       location: 'Grand Ballroom',
       status: 'Upcoming',
       image: 'https://images.example.com/gala.png',
+      startsAt: apiEvent.startsAt,
+      endsAt: apiEvent.endsAt,
+      imageUrl: 'https://images.example.com/gala.png',
+      isPublic: false,
+      rsvpEnabled: true,
     })
   })
 
@@ -109,10 +124,13 @@ describe('toDashboardEvent', () => {
     expect(toDashboardEvent(bare, new Date(2026, 11, 1))).toMatchObject({
       description: undefined,
       eventType: undefined,
-      admissionPrice: 0,
+      admissionPrice: null,
       maxGuests: null,
       location: '',
       image: '/event_pic.avif',
+      // The stand-in picture is only for display: the event itself still has none.
+      imageUrl: null,
+      endsAt: null,
     })
   })
 })
@@ -141,5 +159,87 @@ describe('fetchEvent', () => {
       vi.fn(async () => new Response(null, { status: 500 })),
     )
     await expect(fetchEvent(apiEvent.id)).rejects.toThrow('responded 500')
+  })
+})
+
+describe('createEvent, updateEvent and deleteEvent', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  const input = { title: 'Kickoff', startsAt: '2026-12-01T18:00:00.000Z', maxGuests: null }
+  const stub = (response: () => Response) => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => response())
+    vi.stubGlobal('fetch', fetchMock)
+    return fetchMock
+  }
+
+  it('posts a new event as JSON and returns what the server created', async () => {
+    const fetchMock = stub(() => Response.json(apiEvent, { status: 201 }))
+    expect(await createEvent(input)).toEqual(apiEvent)
+    const [url, init] = fetchMock.mock.calls[0]!
+    expect(url).toBe('/api/events')
+    expect(init).toMatchObject({ method: 'POST', headers: { 'Content-Type': 'application/json' } })
+    expect(JSON.parse(init!.body as string)).toEqual(input)
+  })
+
+  it('patches the given fields of an event', async () => {
+    const fetchMock = stub(() => Response.json(apiEvent))
+    expect(await updateEvent(apiEvent.id, { title: 'Retro' })).toEqual(apiEvent)
+    const [url, init] = fetchMock.mock.calls[0]!
+    expect(url).toBe(`/api/events/${apiEvent.id}`)
+    expect(init!.method).toBe('PATCH')
+    expect(JSON.parse(init!.body as string)).toEqual({ title: 'Retro' })
+  })
+
+  it('deletes an event, and takes one that is already gone as deleted', async () => {
+    const fetchMock = stub(() => new Response(null, { status: 204 }))
+    await deleteEvent(apiEvent.id)
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(`/api/events/${apiEvent.id}`, {
+      method: 'DELETE',
+    })
+
+    stub(() => Response.json({ error: 'Event not found' }, { status: 404 }))
+    await expect(deleteEvent(apiEvent.id)).resolves.toBeUndefined()
+  })
+
+  it.each([
+    [
+      'every validation problem',
+      () =>
+        Response.json(
+          { error: 'Validation failed', details: ['title cannot be empty', 'bad image'] },
+          { status: 400 },
+        ),
+      400,
+      ['title cannot be empty', 'bad image'],
+    ],
+    [
+      'the reason when there are no details',
+      () => Response.json({ error: 'Only the host of this event can do that' }, { status: 403 }),
+      403,
+      ['Only the host of this event can do that'],
+    ],
+    [
+      'a request to sign in again when the session has ended',
+      () => Response.json({ error: 'Authentication required' }, { status: 401 }),
+      401,
+      ['You are signed out. Sign in again, then retry.'],
+    ],
+    [
+      'the status when the answer is not JSON',
+      () => new Response('<html>Bad gateway</html>', { status: 502 }),
+      502,
+      ['The server answered with an error (502).'],
+    ],
+  ])('rejects with %s', async (_name, response, status, messages) => {
+    for (const request of [
+      () => createEvent(input),
+      () => updateEvent(apiEvent.id, input),
+      () => deleteEvent(apiEvent.id),
+    ]) {
+      stub(response)
+      const error = await request().catch((caught: unknown) => caught)
+      expect(error).toBeInstanceOf(ApiError)
+      expect(error).toMatchObject({ status, messages })
+    }
   })
 })
