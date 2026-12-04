@@ -1,6 +1,7 @@
 import { render, screen, fireEvent, within, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
+import { eventStatus, type ApiEvent, type EventList } from './lib/events'
 
 const ada = {
   id: '0b9d3f0e-6c1f-4f65-9d0f-3f1f0a3c8a11',
@@ -11,10 +12,89 @@ const ada = {
   createdAt: '2026-11-25T07:08:57.482Z',
 }
 
-/** Stands in for the server: answers /api/auth/me with `user` and accepts a logout. */
-function stubServer(user: typeof ada | null) {
+// Built from local-time parts, so the dates and times on screen are the same in any timezone.
+const local = (...parts: [number, number, number, number, number]) =>
+  new Date(...parts).toISOString()
+
+const gala: ApiEvent = {
+  id: 'ba34b75b-bd29-4ed8-944a-31ec5d690cd8',
+  shareToken: 'N-BmF19VFtFEA6IPMJqotw',
+  hostId: ada.id,
+  title: 'Annual Holiday Gala',
+  description: 'Dinner, awards and dancing.',
+  location: 'Grand Ballroom',
+  startsAt: local(2999, 11, 5, 19, 0),
+  endsAt: local(2999, 11, 5, 23, 0),
+  eventType: 'Social',
+  imageUrl: 'https://images.example.com/gala.png',
+  maxGuests: 30,
+  admissionPrice: 50,
+  isPublic: false,
+  rsvpEnabled: true,
+  createdAt: '2026-11-20T07:08:57.482Z',
+  updatedAt: '2026-11-20T07:08:57.482Z',
+}
+const springGala: ApiEvent = {
+  ...gala,
+  id: '2f0c6a55-0a4e-4f0b-9a3e-6d1b8a7c5e21',
+  title: 'Spring Gala',
+  startsAt: local(2020, 4, 10, 19, 0),
+  endsAt: local(2020, 4, 10, 23, 0),
+  maxGuests: null,
+  admissionPrice: 0,
+}
+
+/** `count` upcoming events, "Meetup 01" first, each starting a day after the one before. */
+const meetups = (count: number): ApiEvent[] =>
+  Array.from({ length: count }, (_, index) => ({
+    ...gala,
+    id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
+    title: `Meetup ${String(index + 1).padStart(2, '0')}`,
+    startsAt: local(2999, 0, index + 1, 18, 0),
+    endsAt: local(2999, 0, index + 1, 20, 0),
+  }))
+
+/** What GET /api/events answers for `events`: the status filter, search and paging of the server. */
+function listEvents(events: ApiEvent[], query: URLSearchParams): EventList {
+  const now = new Date()
+  const statusOf = (event: ApiEvent) => eventStatus(event, now).toLowerCase()
+  const status = query.get('status')
+  const search = (query.get('search') ?? '').toLowerCase()
+  const matching = events
+    .filter((event) => !status || statusOf(event) === status)
+    .filter((event) => event.title.toLowerCase().includes(search))
+    .sort((a, b) => a.startsAt.localeCompare(b.startsAt))
+  const page = Number(query.get('page') ?? 1)
+  const pageSize = Number(query.get('pageSize') ?? 20)
+  const count = (wanted: string) => events.filter((event) => statusOf(event) === wanted).length
+  return {
+    events: matching.slice((page - 1) * pageSize, page * pageSize),
+    pagination: {
+      page,
+      pageSize,
+      total: matching.length,
+      totalPages: Math.ceil(matching.length / pageSize),
+    },
+    counts: {
+      all: events.length,
+      upcoming: count('upcoming'),
+      ongoing: count('ongoing'),
+      past: count('past'),
+    },
+  }
+}
+
+/**
+ * Stands in for the server: answers /api/auth/me with `user`, lists `events` on /api/events,
+ * and accepts a logout.
+ */
+function stubServer(user: typeof ada | null, events: ApiEvent[] = []) {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (url === '/api/auth/me') return Response.json({ user })
+    if (url.startsWith('/api/events?')) {
+      if (!user) return new Response(null, { status: 401 })
+      return Response.json(listEvents(events, new URLSearchParams(url.split('?')[1])))
+    }
     if (url === '/api/auth/logout' && init?.method === 'POST') {
       return new Response(null, { status: 204 })
     }
@@ -40,6 +120,166 @@ describe('App', () => {
     expect(await screen.findByRole('heading', { level: 1, name: 'Events Dashboard' })).toBeTruthy()
     expect(screen.getByText('Ada Lovelace')).toBeTruthy()
     expect(screen.getByText('ada@example.com')).toBeTruthy()
+  })
+
+  it("lists the signed-in user's events from the API", async () => {
+    const fetchMock = stubServer(ada, [springGala, gala])
+    window.history.replaceState({}, '', '/eventdashboard')
+    render(<App />)
+    const loading = await screen.findByRole('status', { name: 'Loading your events' })
+    expect(loading.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0)
+    // The counters wait too, instead of showing 0 for a moment.
+    const total = screen.getByRole('button', { name: /Total Events/ })
+    expect(total.querySelector('[data-slot="skeleton"]')).toBeTruthy()
+    expect(total.textContent).toBe('Total Events')
+
+    const upcoming = (await screen.findByRole('heading', { name: 'Annual Holiday Gala' }))
+      .parentElement!
+    expect(fetchMock).toHaveBeenCalledWith('/api/events?page=1&pageSize=12')
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(within(upcoming).getByText('Dec 05, 2999')).toBeTruthy()
+    expect(within(upcoming).getByText('7:00 PM')).toBeTruthy()
+    expect(within(upcoming).getByText('Grand Ballroom')).toBeTruthy()
+    expect(within(upcoming).getByText('Admission Price: $50')).toBeTruthy()
+    expect(within(upcoming).getByText('Capacity: 30')).toBeTruthy()
+
+    const past = screen.getByRole('heading', { name: 'Spring Gala' }).parentElement!
+    expect(within(past).getByText('Admission Price: Free')).toBeTruthy()
+    expect(within(past).getByText('Capacity: No limit')).toBeTruthy()
+
+    // The counters come from the server's counts.
+    expect(screen.getByRole('button', { name: /Total Events/ }).textContent).toBe('2Total Events')
+    expect(screen.getByRole('button', { name: /Upcoming/ }).textContent).toBe('1Upcoming')
+    expect(screen.getByRole('button', { name: /Ongoing/ }).textContent).toBe('0Ongoing')
+    expect(screen.getByRole('button', { name: /Completed/ }).textContent).toBe('1Completed')
+    expect(screen.getByText('1-2').parentElement!.textContent).toBe('Showing 1-2 of 2 events')
+  })
+
+  it('asks the server for the events with the chosen status', async () => {
+    const fetchMock = stubServer(ada, [springGala, gala])
+    window.history.replaceState({}, '', '/eventdashboard')
+    render(<App />)
+    await screen.findByRole('heading', { name: 'Annual Holiday Gala' })
+
+    fireEvent.click(screen.getByRole('button', { name: /Completed/ }))
+    expect(await screen.findByRole('heading', { name: 'Completed Events' })).toBeTruthy()
+    await waitFor(() =>
+      expect(screen.queryByRole('heading', { name: 'Annual Holiday Gala' })).toBeNull(),
+    )
+    expect(await screen.findByRole('heading', { name: 'Spring Gala' })).toBeTruthy()
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/events?page=1&pageSize=12&status=past')
+    // The counters still count every event, not only the ones listed.
+    expect(screen.getByRole('button', { name: /Total Events/ }).textContent).toBe('2Total Events')
+    expect(screen.getByText('1-1').parentElement!.textContent).toBe('Showing 1-1 of 1 events')
+
+    fireEvent.click(screen.getByRole('button', { name: /Total Events/ }))
+    expect(await screen.findByRole('heading', { name: 'Annual Holiday Gala' })).toBeTruthy()
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/events?page=1&pageSize=12')
+  })
+
+  it('searches on the server once typing has paused', async () => {
+    const fetchMock = stubServer(ada, [springGala, gala])
+    window.history.replaceState({}, '', '/eventdashboard')
+    render(<App />)
+    await screen.findByRole('heading', { name: 'Annual Holiday Gala' })
+    const requests = () => fetchMock.mock.calls.filter(([url]) => url.startsWith('/api/events?'))
+    expect(requests()).toHaveLength(1)
+
+    const input = screen.getByPlaceholderText('Search events...')
+    fireEvent.change(input, { target: { value: 'spr' } })
+    fireEvent.change(input, { target: { value: 'spring ' } })
+    await waitFor(() =>
+      expect(screen.queryByRole('heading', { name: 'Annual Holiday Gala' })).toBeNull(),
+    )
+    expect(await screen.findByRole('heading', { name: 'Spring Gala' })).toBeTruthy()
+    // One request for the finished text, trimmed: none for "spr" on the way.
+    expect(requests()).toHaveLength(2)
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/events?page=1&pageSize=12&search=spring')
+
+    fireEvent.change(input, { target: { value: 'nothing like this' } })
+    expect(await screen.findByRole('heading', { name: 'No events found' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Total Events/ }).textContent).toBe('2Total Events')
+    expect(screen.queryByText(/^Showing/)).toBeNull()
+  })
+
+  it('asks the server for one page at a time', async () => {
+    const fetchMock = stubServer(ada, meetups(13))
+    window.history.replaceState({}, '', '/eventdashboard')
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: 'Meetup 12' })).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Meetup 13' })).toBeNull()
+    expect(screen.getByRole('button', { name: /Total Events/ }).textContent).toBe('13Total Events')
+    expect(screen.getByText('1-12').parentElement!.textContent).toBe('Showing 1-12 of 13 events')
+    expect((screen.getByRole('button', { name: 'Previous' }) as HTMLButtonElement).disabled).toBe(
+      true,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    expect(await screen.findByRole('heading', { name: 'Meetup 13' })).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Meetup 12' })).toBeNull()
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/events?page=2&pageSize=12')
+    expect(screen.getByText('13-13').parentElement!.textContent).toBe('Showing 13-13 of 13 events')
+    expect((screen.getByRole('button', { name: 'Next' }) as HTMLButtonElement).disabled).toBe(true)
+
+    // A new search starts again from the first page.
+    fireEvent.change(screen.getByPlaceholderText('Search events...'), {
+      target: { value: 'meetup 0' },
+    })
+    expect(await screen.findByRole('heading', { name: 'Meetup 09' })).toBeTruthy()
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/events?page=1&pageSize=12&search=meetup+0')
+    expect(screen.queryByRole('button', { name: 'Next' })).toBeNull()
+  })
+
+  it('goes back to the last page when the page it asked for no longer exists', async () => {
+    const events = meetups(13)
+    const fetchMock = stubServer(ada, events)
+    window.history.replaceState({}, '', '/eventdashboard')
+    render(<App />)
+    await screen.findByRole('heading', { name: 'Meetup 12' })
+    // The thirteenth event is gone by the time page 2 is asked for.
+    events.pop()
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await waitFor(() =>
+      expect(fetchMock.mock.calls.map(([url]) => url).slice(-2)).toEqual([
+        '/api/events?page=2&pageSize=12',
+        '/api/events?page=1&pageSize=12',
+      ]),
+    )
+    expect(await screen.findByRole('heading', { name: 'Meetup 12' })).toBeTruthy()
+  })
+
+  it('opens the details of an event from the API', async () => {
+    stubServer(ada, [gala])
+    window.history.replaceState({}, '', '/eventdashboard')
+    render(<App />)
+    fireEvent.click(await screen.findByRole('heading', { name: 'Annual Holiday Gala' }))
+    expect(screen.getByRole('button', { name: 'Back to Events' })).toBeTruthy()
+    expect(screen.getByText('Dinner, awards and dancing.')).toBeTruthy()
+    expect(screen.getByText('30 Guests')).toBeTruthy()
+  })
+
+  it('says so when the user has no events yet', async () => {
+    stubServer(ada, [])
+    window.history.replaceState({}, '', '/eventdashboard')
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: 'No events yet' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Total Events/ }).textContent).toContain('0')
+  })
+
+  it('offers to try again when the events cannot be loaded', async () => {
+    const fetchMock = stubServer(ada, [gala])
+    fetchMock.mockImplementationOnce(async () => Response.json({ user: ada }))
+    fetchMock.mockImplementationOnce(async () => new Response(null, { status: 500 }))
+    window.history.replaceState({}, '', '/eventdashboard')
+    render(<App />)
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByRole('heading', { name: 'Could not load your events' })).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'No events yet' })).toBeNull()
+    expect(screen.getByRole('button', { name: /Total Events/ }).textContent).toBe('–Total Events')
+
+    fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByRole('heading', { name: 'Annual Holiday Gala' })).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('asks a visitor to sign in instead of showing the dashboard', async () => {
@@ -85,9 +325,12 @@ describe('App', () => {
     window.history.replaceState({}, '', '/eventdashboard')
     render(<App />)
     const logout = await screen.findByRole('button', { name: 'Log out' })
+    await screen.findByRole('heading', { name: 'No events yet' })
     fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
     fireEvent.click(logout)
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenLastCalledWith('/api/auth/logout', { method: 'POST' }),
+    )
     expect(screen.getByRole('heading', { name: 'Events Dashboard' })).toBeTruthy()
     expect(window.location.pathname).toBe('/eventdashboard')
   })
@@ -97,7 +340,11 @@ describe('App', () => {
     render(<App />)
     fireEvent.click(await screen.findByRole('link', { name: 'Dashboard' }))
     expect(screen.getByRole('heading', { level: 1, name: 'Events Dashboard' })).toBeTruthy()
-    expect(fetchMock).toHaveBeenCalledTimes(1)
+    await screen.findByRole('heading', { name: 'No events yet' })
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      '/api/auth/me',
+      '/api/events?page=1&pageSize=12',
+    ])
   })
 
   it('renders the homepage sections', () => {

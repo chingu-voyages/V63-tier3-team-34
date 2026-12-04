@@ -1,0 +1,118 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { eventStatus, fetchMyEvents, toDashboardEvent, type ApiEvent } from './events'
+
+// Built from local-time parts, so the expected dates and times hold in any timezone.
+const local = (...parts: [number, number, number, number?, number?]) =>
+  new Date(...parts).toISOString()
+
+const apiEvent: ApiEvent = {
+  id: 'ba34b75b-bd29-4ed8-944a-31ec5d690cd8',
+  shareToken: 'N-BmF19VFtFEA6IPMJqotw',
+  hostId: '0b9d3f0e-6c1f-4f65-9d0f-3f1f0a3c8a11',
+  title: 'Annual Holiday Gala',
+  description: 'Dinner, awards and dancing.',
+  location: 'Grand Ballroom',
+  startsAt: local(2026, 11, 5, 19, 0),
+  endsAt: local(2026, 11, 5, 23, 0),
+  eventType: 'Social',
+  imageUrl: 'https://images.example.com/gala.png',
+  maxGuests: 30,
+  admissionPrice: 50,
+  isPublic: false,
+  rsvpEnabled: true,
+  createdAt: '2026-11-20T07:08:57.482Z',
+  updatedAt: '2026-11-20T07:08:57.482Z',
+}
+
+describe('eventStatus', () => {
+  it.each([
+    ['before the start', new Date(2026, 11, 5, 18, 59), 'Upcoming'],
+    ['at the start', new Date(2026, 11, 5, 19, 0), 'Ongoing'],
+    ['just before the end', new Date(2026, 11, 5, 22, 59), 'Ongoing'],
+    ['at the end', new Date(2026, 11, 5, 23, 0), 'Past'],
+  ])('%s', (_name, now, status) => {
+    expect(eventStatus(apiEvent, now)).toBe(status)
+  })
+
+  it('treats an event without an end time as lasting 24 hours, like the server', () => {
+    const open = { ...apiEvent, endsAt: null }
+    const start = new Date(open.startsAt).getTime()
+    const hour = 60 * 60 * 1000
+    expect(eventStatus(open, new Date(start - 1))).toBe('Upcoming')
+    expect(eventStatus(open, new Date(start))).toBe('Ongoing')
+    expect(eventStatus(open, new Date(start + 24 * hour - 1))).toBe('Ongoing')
+    expect(eventStatus(open, new Date(start + 24 * hour))).toBe('Past')
+  })
+})
+
+describe('fetchMyEvents', () => {
+  const list = {
+    events: [apiEvent],
+    pagination: { page: 2, pageSize: 12, total: 13, totalPages: 2 },
+    counts: { all: 13, upcoming: 13, ongoing: 0, past: 0 },
+  }
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('asks for a page and returns the list as the server sent it', async () => {
+    const fetchMock = vi.fn(async () => Response.json(list))
+    vi.stubGlobal('fetch', fetchMock)
+    expect(await fetchMyEvents({ page: 2, pageSize: 12 })).toEqual(list)
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith('/api/events?page=2&pageSize=12')
+  })
+
+  it('adds the status and an encoded search when they are given', async () => {
+    const fetchMock = vi.fn(async () => Response.json(list))
+    vi.stubGlobal('fetch', fetchMock)
+    await fetchMyEvents({ page: 1, pageSize: 12, status: 'past', search: 'R&D 50% off' })
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+      '/api/events?page=1&pageSize=12&status=past&search=R%26D+50%25+off',
+    )
+  })
+
+  it('rejects when the server answers with an error', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(null, { status: 401 })),
+    )
+    await expect(fetchMyEvents({ page: 1, pageSize: 12 })).rejects.toThrow('responded 401')
+  })
+})
+
+describe('toDashboardEvent', () => {
+  it('formats the start and carries the other fields over', () => {
+    expect(toDashboardEvent(apiEvent, new Date(2026, 11, 1))).toEqual({
+      id: apiEvent.id,
+      title: 'Annual Holiday Gala',
+      description: 'Dinner, awards and dancing.',
+      eventType: 'Social',
+      admissionPrice: 50,
+      maxGuests: 30,
+      date: 'Dec 05, 2026',
+      time: '7:00 PM',
+      location: 'Grand Ballroom',
+      status: 'Upcoming',
+      image: 'https://images.example.com/gala.png',
+    })
+  })
+
+  it('fills in for the fields the API leaves empty', () => {
+    const bare: ApiEvent = {
+      ...apiEvent,
+      description: null,
+      location: null,
+      endsAt: null,
+      eventType: null,
+      imageUrl: null,
+      maxGuests: null,
+      admissionPrice: null,
+    }
+    expect(toDashboardEvent(bare, new Date(2026, 11, 1))).toMatchObject({
+      description: undefined,
+      eventType: undefined,
+      admissionPrice: 0,
+      maxGuests: null,
+      location: '',
+      image: '/event_pic.avif',
+    })
+  })
+})

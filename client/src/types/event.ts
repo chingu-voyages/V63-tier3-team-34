@@ -12,12 +12,14 @@ export interface Attendee {
 }
 
 export interface Event {
-  id: number
+  /** The event's id in the API (a UUID). */
+  id: string
   title: string
   description?: string
   eventType?: string
   admissionPrice: number
-  maxGuests: number
+  /** `null` when the host set no limit. */
+  maxGuests: number | null
   date: string
   time: string
   location: string

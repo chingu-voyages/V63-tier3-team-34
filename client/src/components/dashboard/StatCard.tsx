@@ -1,6 +1,11 @@
+import { Skeleton } from '@/components/ui/skeleton'
+
 interface StatCardProps {
   title: string
-  value: number
+  /** Left out when the number is not known, which shows a dash. */
+  value?: number
+  /** Shows a placeholder in place of the number while it is being loaded. */
+  loading?: boolean
   icon: React.ReactNode
   color: string
   iconColor: string
@@ -11,6 +16,7 @@ interface StatCardProps {
 export default function StatCard({
   title,
   value,
+  loading = false,
   icon,
   color,
   iconColor,
@@ -35,7 +41,15 @@ export default function StatCard({
       </div>
 
       <div>
-        <p className="text-2xl font-bold text-slate-900">{value}</p>
+        {loading ? (
+          // As tall as the number it stands in for, so the card does not jump when it arrives.
+          // Darker than the default skeleton, which disappears on the tinted active card.
+          <div className="flex h-8 items-center">
+            <Skeleton className="h-6 w-8 bg-indigo-200/70" />
+          </div>
+        ) : (
+          <p className="text-2xl font-bold text-slate-900">{value ?? '–'}</p>
+        )}
 
         <p className="text-xs font-medium text-slate-500">{title}</p>
       </div>

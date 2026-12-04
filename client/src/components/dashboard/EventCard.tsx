@@ -1,12 +1,13 @@
 import { CalendarDays, MapPin, DollarSign, UserGroup } from 'lucide-react'
+import { Skeleton } from '@/components/ui/skeleton'
 
 type EventStatus = 'Upcoming' | 'Ongoing' | 'Past'
 
 interface Event {
-  id: number
+  id: string
   title: string
   admissionPrice: number
-  maxGuests: number
+  maxGuests: number | null
   date: string
   time: string
   location: string
@@ -69,8 +70,32 @@ export default function EventCard({ event }: EventCardProps) {
             </div>
             <div className="mt-2 flex items-center gap-2 text-xs text-slate-500">
               <UserGroup size={14} className="shrink-0 text-indigo-600" />
-              <span className="truncate">Capacity: {event.maxGuests}</span>
+              <span className="truncate">Capacity: {event.maxGuests ?? 'No limit'}</span>
             </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** A placeholder with the shape of an `EventCard`, shown while the events are loading. */
+export function EventCardSkeleton() {
+  return (
+    <div className="overflow-hidden rounded-xl border border-indigo-100 bg-white shadow-sm">
+      <Skeleton className="h-32 rounded-none" />
+
+      <div className="p-3">
+        <Skeleton className="h-5 w-3/5" />
+        <div className="flex justify-between gap-4">
+          <div className="flex-1">
+            <Skeleton className="mt-3 h-3 w-4/5" />
+            <Skeleton className="mt-3 h-3 w-3/5" />
+          </div>
+
+          <div className="flex-1">
+            <Skeleton className="mt-3 h-3 w-full" />
+            <Skeleton className="mt-3 h-3 w-2/3" />
           </div>
         </div>
       </div>
