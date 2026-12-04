@@ -11,6 +11,23 @@ export interface Attendee {
   checkedInAt?: string | null
 }
 
+export type RegistrationStatus = 'open' | 'accepted' | 'declined'
+
+export type ReferralSource = 'Email' | 'Social Media' | 'Referral' | 'Other' | 'Unknown'
+
+export interface Registration {
+  id: string
+  eventId: string
+  userId: string
+  firstName: string
+  lastName: string
+  email: string
+  referralSource: ReferralSource
+  referralOther?: string | null
+  status: RegistrationStatus
+  createdAt: string
+}
+
 export interface Event {
   /** The event's id in the API (a UUID). */
   id: string
@@ -28,6 +45,7 @@ export interface Event {
   /** What to show as the event's picture: its own image, or a stand-in when it has none. */
   image: string
   attendees?: Attendee[]
+  registrations?: Registration[]
   // The values below are kept as the API sent them, for filling in the edit form.
   /** ISO 8601 date-times. `date` and `time` above are `startsAt` formatted for display. */
   startsAt: string
@@ -35,4 +53,5 @@ export interface Event {
   imageUrl: string | null
   isPublic: boolean
   rsvpEnabled: boolean
+  hostId?: string | null
 }

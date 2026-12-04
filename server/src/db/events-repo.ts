@@ -88,6 +88,58 @@ export async function findEventsPageByHostId(
   return { events: rows, total: matching?.total ?? 0 }
 }
 
+/**
+ * One page of events across all hosts.
+ */
+export async function findAllEventsPage(
+  filter: EventFilter,
+  page: { limit: number; offset: number },
+  now: Date,
+): Promise<{ events: Event[]; total: number }> {
+  const where = and(
+    filter.status && statusCondition(filter.status, now),
+    filter.isSample === undefined ? undefined : eq(events.isSample, filter.isSample),
+    filter.search ? ilike(events.title, `%${escapeLike(filter.search)}%`) : undefined,
+  )
+
+  const isPast = statusCondition('past', now)
+
+  const [rows, [matching]] = await Promise.all([
+    db
+      .select()
+      .from(events)
+      .where(where)
+      .orderBy(
+        asc(isPast),
+        asc(sql`case when ${isPast} then null else ${events.startsAt} end`),
+        desc(events.startsAt),
+        asc(events.id),
+      )
+      .limit(page.limit)
+      .offset(page.offset),
+
+    db.select({ total: count() }).from(events).where(where),
+  ])
+
+  return { events: rows, total: matching?.total ?? 0 }
+}
+
+/**
+ * Counts all events across every host.
+ */
+export async function countAllEventsByStatus(now: Date): Promise<EventStatusCounts> {
+  const [row] = await db
+    .select({
+      all: count(),
+      upcoming: sql<number>`count(*) filter (where ${statusCondition('upcoming', now)})::int`,
+      ongoing: sql<number>`count(*) filter (where ${statusCondition('ongoing', now)})::int`,
+      past: sql<number>`count(*) filter (where ${statusCondition('past', now)})::int`,
+    })
+    .from(events)
+
+  return row ?? { all: 0, upcoming: 0, ongoing: 0, past: 0 }
+}
+
 /** How many events a user hosts, in total and by status. */
 export async function countEventsByStatus(hostId: string, now: Date): Promise<EventStatusCounts> {
   const [row] = await db

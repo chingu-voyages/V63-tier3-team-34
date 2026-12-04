@@ -47,6 +47,39 @@ export async function listEventsForHost(
   }
 }
 
+/**
+ * One page of events across all hosts.
+ */
+export async function listAllEvents({
+  page,
+  pageSize,
+  status,
+  isSample,
+  search,
+}: ListEventsQuery): Promise<EventList> {
+  const now = new Date()
+
+  const [{ events, total }, counts] = await Promise.all([
+    eventsRepo.findAllEventsPage(
+      { status, isSample, search },
+      { limit: pageSize, offset: (page - 1) * pageSize },
+      now,
+    ),
+    eventsRepo.countAllEventsByStatus(now),
+  ])
+
+  return {
+    events,
+    pagination: {
+      page,
+      pageSize,
+      total,
+      totalPages: Math.ceil(total / pageSize),
+    },
+    counts,
+  }
+}
+
 export async function getEventById(id: string): Promise<Event> {
   const event = await eventsRepo.findEventById(id)
   if (!event) throw eventNotFound()
