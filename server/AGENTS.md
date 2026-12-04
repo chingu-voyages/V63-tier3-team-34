@@ -116,6 +116,7 @@ Every endpoint that returns an event returns this shape:
   "admissionPrice": 19.99,
   "isPublic": false,
   "rsvpEnabled": true,
+  "isSample": false,
   "createdAt": "2026-11-20T07:08:57.482Z",
   "updatedAt": "2026-11-20T07:08:57.482Z"
 }
@@ -137,6 +138,7 @@ Every endpoint that returns an event returns this shape:
 | `admissionPrice` | number or `null` | 0 or more, at most 2 decimal places. No currency is stored. `null` means not set                                                              |
 | `isPublic`       | boolean          | `false` unless set                                                                                                                            |
 | `rsvpEnabled`    | boolean          | `true` unless set. When `false`, guests cannot accept or decline                                                                              |
+| `isSample`       | boolean          | Set by the server. `true` for the [sample events](#sample-data) a user is given, `false` for every event a user creates                       |
 | `createdAt`      | string           | ISO 8601 date-time in UTC. Set by the server                                                                                                  |
 | `updatedAt`      | string           | ISO 8601 date-time in UTC. Changes on every successful update                                                                                 |
 
@@ -167,6 +169,7 @@ export interface Event {
   admissionPrice: number | null
   isPublic: boolean
   rsvpEnabled: boolean
+  isSample: boolean // true for the server's sample events
   createdAt: string
   updatedAt: string
 }
@@ -277,6 +280,7 @@ export interface InvitationWithEvent {
 In development the server gives every user who hosts no events a set of 20 sample events, so the dashboard has something to show. It does this when the server starts and when a user logs in, so a new login already has them.
 
 - The events belong to the logged-in user (`hostId` is their id), so they can be changed and deleted like any other event.
+- They have `isSample: true`, which is how to tell them from the events the user created. `GET /api/events?isSample=false` leaves them out.
 - Dates are relative to the day the events were created: 5 are in the past, 2 are ongoing and 13 are upcoming at that moment.
 - 7 of the events have the same 5 guests invited: 3 accepted, 1 declined, 1 pending.
 - A user who deletes all of their events gets the samples again at the next login or server restart.
@@ -299,7 +303,7 @@ These apply to both `POST` and `PATCH` on events.
 - **`isPublic`, `rsvpEnabled`** must be `true` or `false`. The strings `"true"` and `"false"` are rejected.
 - **Optional fields with no value:** for `description`, `location`, `endsAt`, `eventType`, `imageUrl`, `maxGuests` and `admissionPrice`, `null` and `""` both mean "no value" and are stored as `null`.
 - **Defaults on create:** a field you leave out is stored as `null`, except `isPublic` (`false`) and `rsvpEnabled` (`true`).
-- **Unknown fields are ignored.** You cannot set `id`, `shareToken`, `hostId`, `createdAt` or `updatedAt`; sending them has no effect. `hostId` is always the logged-in user.
+- **Unknown fields are ignored.** You cannot set `id`, `shareToken`, `hostId`, `isSample`, `createdAt` or `updatedAt`; sending them has no effect. `hostId` is always the logged-in user.
 
 ## Errors
 
@@ -341,6 +345,7 @@ Validation messages you can get in `details`:
 - `page must be a whole number of at least 1`, `page must be at most 1000000`
 - `pageSize must be a whole number from 1 to 100`
 - `status must be one of upcoming, ongoing, past`
+- `isSample must be true or false`
 - `search must be at most 100 characters`, `search must be a string` (when `search` is given twice)
 - `at least one of title, startsAt, endsAt, description, location, eventType, imageUrl, maxGuests, admissionPrice, isPublic, rsvpEnabled is required` (`PATCH` only)
 - `Request body must be a JSON object`
@@ -484,9 +489,10 @@ Query parameters, all optional:
 | `page`     | `1`     | Which page, starting at 1                                                                               |
 | `pageSize` | `20`    | Events per page, from 1 to 100                                                                          |
 | `status`   | (all)   | `upcoming`, `ongoing` or `past`: only events with that status                                           |
+| `isSample` | (all)   | `false`: only the events the user created. `true`: only their [sample events](#sample-data)             |
 | `search`   | (none)  | Only events whose `title` contains this text. Case does not matter; leading and trailing spaces are cut |
 
-Example: `/api/events?page=2&pageSize=12&status=upcoming&search=gala`. Build the query string with `URLSearchParams` so the search text is encoded. A parameter with no value (`?search=`) counts as left out.
+Examples: `/api/events?page=2&pageSize=12&status=upcoming&search=gala`, and `/api/events?isSample=false` for a "my events" page. Build the query string with `URLSearchParams` so the search text is encoded. A parameter with no value (`?search=`) counts as left out.
 
 **Status.** The event object has no status field; the server works it out from the times when it filters and counts, and the client has to use the same rule to show a status:
 
@@ -506,8 +512,8 @@ Response `200`:
 ```
 
 - `events`: the event objects on this page. Empty when nothing matches.
-- `pagination.total`: how many events match `status` and `search`, over all pages. `totalPages` is `0` when nothing matches.
-- `counts`: how many events the user hosts in total and by status. `status` and `search` do **not** change these numbers, so they can label status tabs or counters while a filter is on.
+- `pagination.total`: how many events match `status`, `isSample` and `search`, over all pages. `totalPages` is `0` when nothing matches.
+- `counts`: how many events the user hosts in total and by status, sample events included. `status`, `isSample` and `search` do **not** change these numbers, so they can label status tabs or counters while a filter is on.
 - A `page` past the last one is not an error: `events` is empty and `pagination` still says how many pages there are.
 
 ```ts

@@ -319,6 +319,7 @@ export function buildSampleEvents(now: Date): SampleEvent[] {
 
     return {
       ...fields,
+      isSample: true,
       startsAt,
       endsAt: new Date(startsAt.getTime() + durationHours * HOUR_MS),
       imageUrl: `https://images.unsplash.com/${photo}?w=600`,

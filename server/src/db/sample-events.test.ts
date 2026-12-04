@@ -21,7 +21,9 @@ describe.each(moments)('buildSampleEvents at %s', (moment) => {
   })
 
   it('only holds events that the API would accept', () => {
-    for (const { guests, ...event } of samples) {
+    for (const { guests, isSample, ...event } of samples) {
+      // Not something a client can send: only the seed marks an event as a sample.
+      expect(isSample, event.title).toBe(true)
       const input = {
         ...event,
         startsAt: event.startsAt.toISOString(),

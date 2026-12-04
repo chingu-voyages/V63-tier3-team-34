@@ -31,6 +31,7 @@ const gala: ApiEvent = {
   admissionPrice: 50,
   isPublic: false,
   rsvpEnabled: true,
+  isSample: false,
   createdAt: '2026-11-20T07:08:57.482Z',
   updatedAt: '2026-11-20T07:08:57.482Z',
 }
@@ -59,9 +60,11 @@ function listEvents(events: ApiEvent[], query: URLSearchParams): EventList {
   const now = new Date()
   const statusOf = (event: ApiEvent) => eventStatus(event, now).toLowerCase()
   const status = query.get('status')
+  const isSample = query.get('isSample')
   const search = (query.get('search') ?? '').toLowerCase()
   const matching = events
     .filter((event) => !status || statusOf(event) === status)
+    .filter((event) => isSample === null || String(event.isSample) === isSample)
     .filter((event) => event.title.toLowerCase().includes(search))
     .sort((a, b) => a.startsAt.localeCompare(b.startsAt))
   const page = Number(query.get('page') ?? 1)
@@ -435,37 +438,69 @@ describe('App', () => {
     expect(screen.getByText('40 Guests')).toBeTruthy()
     expect(screen.getByText('$12.5')).toBeTruthy()
 
-    // Back on the list, which was loaded again and now has the event and counts it.
+    // Going back leads to My Events, where the event the user just made is listed.
     fireEvent.click(screen.getByRole('button', { name: 'Back to Events' }))
+    expect(screen.getByRole('heading', { level: 2, name: 'My Events' })).toBeTruthy()
     const card = (await screen.findByRole('heading', { name: 'Launch Party' })).parentElement!
     expect(within(card).getByText('Mar 04, 2999')).toBeTruthy()
     expect(within(card).getByText('Capacity: 40')).toBeTruthy()
+    expect(fetchMock).toHaveBeenCalledWith('/api/events?page=1&pageSize=12&isSample=false')
+
+    // The dashboard has it too, and counts it.
+    fireEvent.click(screen.getByText('Dashboard'))
+    expect(await screen.findByRole('heading', { name: 'Launch Party' })).toBeTruthy()
     expect(screen.getByRole('button', { name: /Total Events/ }).textContent).toBe('1Total Events')
   })
 
-  it('lists every event under My Events, without the status cards', async () => {
-    const fetchMock = stubServer(ada, [springGala, gala])
+  it('lists only the events the user created under My Events', async () => {
+    // Two sample events from the server's seed, and one the user made.
+    const fetchMock = stubServer(ada, [
+      { ...springGala, isSample: true },
+      { ...gala, isSample: true },
+      ...meetups(1),
+    ])
     window.history.replaceState({}, '', '/eventdashboard')
     render(<App />)
+    // The dashboard has all three.
     await screen.findByRole('heading', { name: 'Annual Holiday Gala' })
+    expect(screen.getByRole('heading', { name: 'Meetup 01' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Total Events/ }).textContent).toBe('3Total Events')
     // A status picked on the dashboard does not carry over: My Events has no cards to undo it.
     fireEvent.click(screen.getByRole('button', { name: /Completed/ }))
     await screen.findByRole('heading', { name: 'Completed Events' })
 
     fireEvent.click(screen.getByText('My Events'))
     expect(screen.getByRole('heading', { level: 2, name: 'My Events' })).toBeTruthy()
-    expect(await screen.findByRole('heading', { name: 'Annual Holiday Gala' })).toBeTruthy()
-    expect(screen.getByRole('heading', { name: 'Spring Gala' })).toBeTruthy()
-    expect(fetchMock).toHaveBeenLastCalledWith('/api/events?page=1&pageSize=12')
+    expect(await screen.findByRole('heading', { name: 'Meetup 01' })).toBeTruthy()
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/events?page=1&pageSize=12&isSample=false')
+    expect(screen.queryByRole('heading', { name: 'Annual Holiday Gala' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Spring Gala' })).toBeNull()
+    expect(screen.getByText('1-1').parentElement!.textContent).toBe('Showing 1-1 of 1 events')
     expect(screen.queryByRole('button', { name: /Total Events/ })).toBeNull()
     expect(screen.getByPlaceholderText('Search events...')).toBeTruthy()
 
     // An event opened from here goes back to here.
-    fireEvent.click(screen.getByRole('heading', { name: 'Spring Gala' }))
-    await screen.findByRole('heading', { level: 1, name: 'Spring Gala' })
+    fireEvent.click(screen.getByRole('heading', { name: 'Meetup 01' }))
+    await screen.findByRole('heading', { level: 1, name: 'Meetup 01' })
     fireEvent.click(screen.getByRole('button', { name: 'Back to Events' }))
     expect(screen.getByRole('heading', { level: 2, name: 'My Events' })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: /Total Events/ })).toBeNull()
+    expect(screen.getByRole('heading', { name: 'Meetup 01' })).toBeTruthy()
+
+    // The dashboard still has everything.
+    fireEvent.click(screen.getByText('Dashboard'))
+    expect(await screen.findByRole('heading', { name: 'Annual Holiday Gala' })).toBeTruthy()
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/events?page=1&pageSize=12')
+  })
+
+  it('says so under My Events when the user has only sample events', async () => {
+    stubServer(ada, [{ ...gala, isSample: true }])
+    window.history.replaceState({}, '', '/eventdashboard')
+    render(<App />)
+    await screen.findByRole('heading', { name: 'Annual Holiday Gala' })
+    fireEvent.click(screen.getByText('My Events'))
+    expect(await screen.findByRole('heading', { name: 'No events yet' })).toBeTruthy()
+    expect(screen.getByText('Events you create will show up here.')).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Annual Holiday Gala' })).toBeNull()
   })
 
   it('keeps the form open and says why when the server refuses an event', async () => {

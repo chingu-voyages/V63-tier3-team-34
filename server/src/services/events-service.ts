@@ -27,14 +27,14 @@ export async function createEvent(input: CreateEventInput, hostId: string): Prom
  */
 export async function listEventsForHost(
   userId: string,
-  { page, pageSize, status, search }: ListEventsQuery,
+  { page, pageSize, status, isSample, search }: ListEventsQuery,
 ): Promise<EventList> {
   // One `now` for both queries, so the list and the counts agree on each event's status.
   const now = new Date()
   const [{ events, total }, counts] = await Promise.all([
     eventsRepo.findEventsPageByHostId(
       userId,
-      { status, search },
+      { status, isSample, search },
       { limit: pageSize, offset: (page - 1) * pageSize },
       now,
     ),

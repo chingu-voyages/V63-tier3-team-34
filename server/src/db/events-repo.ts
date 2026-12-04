@@ -19,6 +19,8 @@ export async function findEventById(id: string): Promise<Event | undefined> {
 
 export interface EventFilter {
   status?: EventStatus
+  /** `false` for only the events the user created, `true` for only the seed's sample events. */
+  isSample?: boolean
   /** Text the title must contain, in any case. */
   search?: string
 }
@@ -58,6 +60,7 @@ export async function findEventsPageByHostId(
   const where = and(
     eq(events.hostId, hostId),
     filter.status && statusCondition(filter.status, now),
+    filter.isSample === undefined ? undefined : eq(events.isSample, filter.isSample),
     filter.search ? ilike(events.title, `%${escapeLike(filter.search)}%`) : undefined,
   )
 

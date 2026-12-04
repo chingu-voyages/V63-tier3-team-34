@@ -16,6 +16,8 @@ export interface ApiEvent {
   admissionPrice: number | null
   isPublic: boolean
   rsvpEnabled: boolean
+  /** True for the sample events the server gives a new user: theirs, but not created by them. */
+  isSample: boolean
   createdAt: string
   updatedAt: string
 }
@@ -110,6 +112,8 @@ export interface EventListQuery {
   page: number
   pageSize: number
   status?: ApiEventStatus
+  /** `false` for only the events the user created, leaving out the server's sample events. */
+  isSample?: boolean
   /** Text the title must contain. */
   search?: string
 }
@@ -124,6 +128,7 @@ export async function fetchMyEvents(query: EventListQuery): Promise<EventList> {
     pageSize: String(query.pageSize),
   })
   if (query.status) params.set('status', query.status)
+  if (query.isSample !== undefined) params.set('isSample', String(query.isSample))
   if (query.search) params.set('search', query.search)
 
   const response = await fetch(`/api/events?${params}`)

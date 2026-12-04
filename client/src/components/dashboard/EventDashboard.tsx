@@ -83,7 +83,10 @@ export default function EventsDashboard({ account }: { account: User }) {
   // The details page reads its event from GET /api/events/:id every time it is opened.
   // `detailsOpened` counts the times it was opened (or retried), `detailsLoaded` is the answer.
   const [detailsOpened, setDetailsOpened] = useState(0)
-  const [detailsFrom, setDetailsFrom] = useState<'Dashboard' | 'My Events'>('Dashboard')
+  // Which list of events is loaded: "Dashboard" has all of the user's events, sample events
+  // included; "My Events" only has the ones the user created. It is also where the pages that
+  // are opened from a list (details, edit) go back to.
+  const [eventsView, setEventsView] = useState<'Dashboard' | 'My Events'>('Dashboard')
   const [detailsLoaded, setDetailsLoaded] = useState<{
     key: string
     result: 'ready' | 'missing' | 'failed'
@@ -114,7 +117,9 @@ export default function EventsDashboard({ account }: { account: User }) {
 
   // What is being asked for. The events on screen belong to it once `loaded` has the same key,
   // so the loading state never has to be set by hand when the page, filter or search changes.
-  const filterKey = `${statusFilter}|${searchQuery}`
+  const filterKey = `${eventsView}|${statusFilter}|${searchQuery}`
+  // Nothing narrows the list down, so an empty result means there are no events at all.
+  const unfiltered = statusFilter === 'All' && searchQuery === ''
   const queryKey = `${filterKey}|${currentPage}|${loadAttempt}`
   const eventsState: 'loading' | 'ready' | 'error' =
     loaded?.queryKey !== queryKey ? 'loading' : loaded.failed ? 'error' : 'ready'
@@ -128,6 +133,7 @@ export default function EventsDashboard({ account }: { account: User }) {
       page: currentPage,
       pageSize: EVENTS_PER_PAGE,
       status: statusParam[statusFilter],
+      isSample: eventsView === 'My Events' ? false : undefined,
       search: searchQuery || undefined,
     })
       .then((list) => {
@@ -148,7 +154,7 @@ export default function EventsDashboard({ account }: { account: User }) {
     return () => {
       cancelled = true
     }
-  }, [currentPage, statusFilter, searchQuery, queryKey, filterKey])
+  }, [currentPage, statusFilter, searchQuery, eventsView, queryKey, filterKey])
 
   useEffect(() => {
     const next = search.trim()
@@ -199,15 +205,13 @@ export default function EventsDashboard({ account }: { account: User }) {
 
   const openEventDetails = (event: Event) => {
     setSelectedEvent(event)
-    // "Back to Events" returns to the list the event was opened from.
-    setDetailsFrom(selection === 'My Events' ? 'My Events' : 'Dashboard')
     setSelection('Event Details')
     setDetailsOpened((opened) => opened + 1)
   }
 
   const closeEventDetails = () => {
     setSelectedEvent(null)
-    setSelection(detailsFrom)
+    setSelection(eventsView)
   }
 
   const handleLogout = async () => {
@@ -221,7 +225,7 @@ export default function EventsDashboard({ account }: { account: User }) {
   /** Back to the list, loaded again: its events, order, pages and counters may all have changed. */
   const showSavedEvents = () => {
     setSelectedEvent(null)
-    setSelection('Dashboard')
+    setSelection(eventsView)
     retryLoadingEvents()
   }
 
@@ -231,7 +235,10 @@ export default function EventsDashboard({ account }: { account: User }) {
     // can be pages away, and "I saved it, where is it?" should not need a search.
     const opened = detailsOpened + 1
     setSelectedEvent(created)
-    setDetailsFrom('Dashboard')
+    // "Back to Events" from there leads to My Events, where the new event is easy to find.
+    setEventsView('My Events')
+    setStatusFilter('All')
+    setCurrentPage(1)
     setSelection('Event Details')
     setDetailsOpened(opened)
     // The server just returned the event, so its page is shown at once instead of a skeleton.
@@ -463,6 +470,10 @@ export default function EventsDashboard({ account }: { account: User }) {
             }`}
             onClick={() => {
               setSelection('Dashboard')
+              if (eventsView !== 'Dashboard') {
+                setEventsView('Dashboard')
+                setCurrentPage(1)
+              }
             }}
           >
             <LayoutDashboard size={19} />
@@ -477,10 +488,13 @@ export default function EventsDashboard({ account }: { account: User }) {
             }`}
             onClick={() => {
               setSelection('My Events')
-              // This page has no status cards to show or change a filter with, so it lists
-              // everything from the first page.
-              setStatusFilter('All')
-              setCurrentPage(1)
+              if (eventsView !== 'My Events') {
+                setEventsView('My Events')
+                // This page has no status cards to show or change a filter with, so it lists
+                // everything from the first page.
+                setStatusFilter('All')
+                setCurrentPage(1)
+              }
             }}
           >
             <Calendar size={19} />
@@ -720,7 +734,7 @@ export default function EventsDashboard({ account }: { account: User }) {
                   </h2>
                   <p className="mt-1 text-sm text-slate-500">
                     {selection === 'My Events'
-                      ? 'Every event you host, starting with what is on now and next.'
+                      ? 'The events you created, starting with what is on now and next.'
                       : "Keep track of what's happening next."}
                   </p>
                 </div>
@@ -788,11 +802,11 @@ export default function EventsDashboard({ account }: { account: User }) {
                   <CalendarDays size={36} className="mx-auto mb-3 text-slate-300" />
 
                   <h3 className="font-semibold text-slate-700">
-                    {counts?.all === 0 ? 'No events yet' : 'No events found'}
+                    {unfiltered ? 'No events yet' : 'No events found'}
                   </h3>
 
                   <p className="mt-1 text-sm text-slate-500">
-                    {counts?.all === 0
+                    {unfiltered
                       ? 'Events you create will show up here.'
                       : 'Try another search term or filter.'}
                   </p>

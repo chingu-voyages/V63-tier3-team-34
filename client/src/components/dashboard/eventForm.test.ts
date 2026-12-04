@@ -21,6 +21,7 @@ const apiEvent: ApiEvent = {
   admissionPrice: 19.99,
   isPublic: false,
   rsvpEnabled: true,
+  isSample: false,
   createdAt: '2026-11-20T07:08:57.482Z',
   updatedAt: '2026-11-20T07:08:57.482Z',
 }

@@ -56,6 +56,7 @@ const sample: Event = {
   admissionPrice: null,
   isPublic: false,
   rsvpEnabled: true,
+  isSample: false,
   createdAt: new Date('2026-11-12T00:00:00Z'),
   updatedAt: new Date('2026-11-12T00:00:00Z'),
 }
@@ -364,7 +365,7 @@ describe('GET /api/events', () => {
     // No filter, the default page size, and one moment in time for the list and the counts.
     const [hostId, filter, page, now] = vi.mocked(findEventsPageByHostId).mock.calls[0]!
     expect(hostId).toBe(host.id)
-    expect(filter).toEqual({ status: undefined, search: undefined })
+    expect(filter).toEqual({ status: undefined, isSample: undefined, search: undefined })
     expect(page).toEqual({ limit: 20, offset: 0 })
     expect(countEventsByStatus).toHaveBeenCalledExactlyOnceWith(host.id, now)
   })
@@ -375,15 +376,23 @@ describe('GET /api/events', () => {
     expect(res.status).toBe(200)
     expect(res.body.pagination).toEqual({ page: 3, pageSize: 12, total: 31, totalPages: 3 })
     const [, filter, page] = vi.mocked(findEventsPageByHostId).mock.calls[0]!
-    expect(filter).toEqual({ status: 'upcoming', search: 'Kick off' })
+    expect(filter).toEqual({ status: 'upcoming', isSample: undefined, search: 'Kick off' })
     expect(page).toEqual({ limit: 12, offset: 24 })
   })
 
+  it.each([
+    ['?isSample=false', false],
+    ['?isSample=true', true],
+  ])('lists only created or only sample events for %s', async (query, isSample) => {
+    await listEvents(query)
+    expect(vi.mocked(findEventsPageByHostId).mock.calls[0]![1]).toMatchObject({ isSample })
+  })
+
   it('treats parameters that are given without a value as left out', async () => {
-    const res = await listEvents('?page=&pageSize=&status=&search=')
+    const res = await listEvents('?page=&pageSize=&status=&isSample=&search=')
     expect(res.status).toBe(200)
     const [, filter, page] = vi.mocked(findEventsPageByHostId).mock.calls[0]!
-    expect(filter).toEqual({ status: undefined, search: undefined })
+    expect(filter).toEqual({ status: undefined, isSample: undefined, search: undefined })
     expect(page).toEqual({ limit: 20, offset: 0 })
   })
 
@@ -423,6 +432,8 @@ describe('GET /api/events', () => {
     ['?pageSize=ten', 'pageSize must be a whole number from 1 to 100'],
     ['?status=cancelled', 'status must be one of upcoming, ongoing, past'],
     ['?status=Upcoming', 'status must be one of upcoming, ongoing, past'],
+    ['?isSample=yes', 'isSample must be true or false'],
+    ['?isSample=1', 'isSample must be true or false'],
     [`?search=${'x'.repeat(101)}`, 'search must be at most 100 characters'],
     ['?search=a&search=b', 'search must be a string'],
   ])('rejects %s', async (query, message) => {

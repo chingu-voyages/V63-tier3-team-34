@@ -30,6 +30,7 @@ const apiEvent: ApiEvent = {
   admissionPrice: 50,
   isPublic: false,
   rsvpEnabled: true,
+  isSample: false,
   createdAt: '2026-11-20T07:08:57.482Z',
   updatedAt: '2026-11-20T07:08:57.482Z',
 }
@@ -68,6 +69,17 @@ describe('fetchMyEvents', () => {
     vi.stubGlobal('fetch', fetchMock)
     expect(await fetchMyEvents({ page: 2, pageSize: 12 })).toEqual(list)
     expect(fetchMock).toHaveBeenCalledExactlyOnceWith('/api/events?page=2&pageSize=12')
+  })
+
+  it('asks for only the events the user created, or only the samples', async () => {
+    const fetchMock = vi.fn(async () => Response.json(list))
+    vi.stubGlobal('fetch', fetchMock)
+    await fetchMyEvents({ page: 1, pageSize: 12, isSample: false })
+    await fetchMyEvents({ page: 1, pageSize: 12, isSample: true })
+    expect(fetchMock.mock.calls).toEqual([
+      ['/api/events?page=1&pageSize=12&isSample=false'],
+      ['/api/events?page=1&pageSize=12&isSample=true'],
+    ])
   })
 
   it('adds the status and an encoded search when they are given', async () => {

@@ -132,6 +132,14 @@ export const listEventsQuerySchema = z.object({
       .enum(eventStatuses, { error: `status must be one of ${eventStatuses.join(', ')}` })
       .optional(),
   ),
+  // Query strings hold text, so the two words are accepted rather than a real boolean.
+  isSample: z.preprocess(
+    blankToUndefined,
+    z
+      .enum(['true', 'false'], { error: 'isSample must be true or false' })
+      .transform((value) => value === 'true')
+      .optional(),
+  ),
   // Matched against the title. Blank means no search.
   search: z
     .string({ error: 'search must be a string' })
