@@ -149,12 +149,13 @@ export async function fetchMyEvents(query: EventListQuery): Promise<EventList> {
     page: String(query.page),
     pageSize: String(query.pageSize),
   })
+  params.set('isSample', String(query.isSample ?? false))
   if (query.status) params.set('status', query.status)
   if (query.isSample !== undefined) params.set('isSample', String(query.isSample))
   if (query.search) params.set('search', query.search)
 
   const response = await fetch(`/api/events?${params}`)
-  if (!response.ok) throw new Error(`GET /api/events responded ${response.status}`)
+  if (!response.ok) throw await toApiError(response)
   return (await response.json()) as EventList
 }
 
