@@ -43,6 +43,13 @@
       "when": 1796366901706,
       "tag": "0005_add_event_is_sample",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796390273859,
+      "tag": "0006_organic_captain_flint",
+      "breakpoints": true
     }
   ]
 }

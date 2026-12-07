@@ -68,7 +68,9 @@ describe('fetchMyEvents', () => {
     const fetchMock = vi.fn(async () => Response.json(list))
     vi.stubGlobal('fetch', fetchMock)
     expect(await fetchMyEvents({ page: 2, pageSize: 12 })).toEqual(list)
-    expect(fetchMock).toHaveBeenCalledExactlyOnceWith('/api/events?page=2&pageSize=12')
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+      '/api/events?page=2&pageSize=12&isSample=false',
+    )
   })
 
   it('asks for only the events the user created, or only the samples', async () => {
@@ -87,7 +89,7 @@ describe('fetchMyEvents', () => {
     vi.stubGlobal('fetch', fetchMock)
     await fetchMyEvents({ page: 1, pageSize: 12, status: 'past', search: 'R&D 50% off' })
     expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
-      '/api/events?page=1&pageSize=12&status=past&search=R%26D+50%25+off',
+      '/api/events?page=1&pageSize=12&isSample=false&status=past&search=R%26D+50%25+off',
     )
   })
 
@@ -96,7 +98,10 @@ describe('fetchMyEvents', () => {
       'fetch',
       vi.fn(async () => new Response(null, { status: 401 })),
     )
-    await expect(fetchMyEvents({ page: 1, pageSize: 12 })).rejects.toThrow('responded 401')
+
+    await expect(fetchMyEvents({ page: 1, pageSize: 12 })).rejects.toThrow(
+      'You are signed out. Sign in again, then retry.',
+    )
   })
 })
 
@@ -104,6 +109,7 @@ describe('toDashboardEvent', () => {
   it('formats the start and carries the other fields over', () => {
     expect(toDashboardEvent(apiEvent, new Date(2026, 11, 1))).toEqual({
       id: apiEvent.id,
+      hostId: apiEvent.hostId,
       title: 'Annual Holiday Gala',
       description: 'Dinner, awards and dancing.',
       eventType: 'Social',

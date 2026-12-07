@@ -118,9 +118,39 @@ export const invitations = pgTable(
   (table) => [unique('invitations_event_id_email_unique').on(table.eventId, table.email)],
 )
 
+export const registrationStatuses = ['open', 'accepted', 'declined'] as const
+export type RegistrationStatus = (typeof registrationStatuses)[number]
+
+export const referralSources = ['Email', 'Social Media', 'Referral', 'Other'] as const
+export type ReferralSource = (typeof referralSources)[number]
+
+export const registrations = pgTable(
+  'registrations',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    eventId: uuid('event_id')
+      .notNull()
+      .references(() => events.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    referralSource: text('referral_source').notNull().default('Unknown'),
+    referralOther: text('referral_other'),
+    status: text('status', { enum: registrationStatuses }).notNull().default('open'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => [unique('registrations_event_id_user_id_unique').on(table.eventId, table.userId)],
+)
+
 export type User = typeof users.$inferSelect
 export type NewUser = typeof users.$inferInsert
 export type Event = typeof events.$inferSelect
 export type NewEvent = typeof events.$inferInsert
 export type Invitation = typeof invitations.$inferSelect
 export type NewInvitation = typeof invitations.$inferInsert
+export type Registration = typeof registrations.$inferSelect
+export type NewRegistration = typeof registrations.$inferInsert

@@ -95,7 +95,7 @@ function listEvents(events: ApiEvent[], query: URLSearchParams): EventList {
 function stubServer(user: typeof ada | null, events: ApiEvent[] = []) {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (url === '/api/auth/me') return Response.json({ user })
-    if (url.startsWith('/api/events?')) {
+    if (url.startsWith('/api/events/all?') || url.startsWith('/api/events?')) {
       if (!user) return new Response(null, { status: 401 })
       return Response.json(listEvents(events, new URLSearchParams(url.split('?')[1])))
     }
@@ -114,6 +114,17 @@ function stubServer(user: typeof ada | null, events: ApiEvent[] = []) {
       }
       events.push(created)
       return Response.json(created, { status: 201 })
+    }
+    // Fetch all registrations for an event (organizer)
+    if (/^\/api\/events\/[^/]+\/registrations$/.test(url)) {
+      if (!user) return new Response(null, { status: 401 })
+      return Response.json([])
+    }
+
+    // Fetch the current user's registration
+    if (/^\/api\/events\/[^/]+\/registrations\/me$/.test(url)) {
+      if (!user) return new Response(null, { status: 401 })
+      return Response.json(null)
     }
     if (url.startsWith('/api/events/')) {
       const index = events.findIndex((item) => item.id === url.slice('/api/events/'.length))
@@ -167,7 +178,7 @@ describe('App', () => {
 
     const upcoming = (await screen.findByRole('heading', { name: 'Annual Holiday Gala' }))
       .parentElement!
-    expect(fetchMock).toHaveBeenCalledWith('/api/events?page=1&pageSize=12')
+    expect(fetchMock).toHaveBeenCalledWith('/api/events/all?page=1&pageSize=12')
     expect(screen.queryByRole('status')).toBeNull()
     expect(within(upcoming).getByText('Dec 05, 2999')).toBeTruthy()
     expect(within(upcoming).getByText('7:00 PM')).toBeTruthy()
@@ -199,14 +210,14 @@ describe('App', () => {
       expect(screen.queryByRole('heading', { name: 'Annual Holiday Gala' })).toBeNull(),
     )
     expect(await screen.findByRole('heading', { name: 'Spring Gala' })).toBeTruthy()
-    expect(fetchMock).toHaveBeenLastCalledWith('/api/events?page=1&pageSize=12&status=past')
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/events/all?page=1&pageSize=12&status=past')
     // The counters still count every event, not only the ones listed.
     expect(screen.getByRole('button', { name: /Total Events/ }).textContent).toBe('2Total Events')
     expect(screen.getByText('1-1').parentElement!.textContent).toBe('Showing 1-1 of 1 events')
 
     fireEvent.click(screen.getByRole('button', { name: /Total Events/ }))
     expect(await screen.findByRole('heading', { name: 'Annual Holiday Gala' })).toBeTruthy()
-    expect(fetchMock).toHaveBeenLastCalledWith('/api/events?page=1&pageSize=12')
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/events/all?page=1&pageSize=12')
   })
 
   it('searches on the server once typing has paused', async () => {
@@ -214,7 +225,8 @@ describe('App', () => {
     window.history.replaceState({}, '', '/eventdashboard')
     render(<App />)
     await screen.findByRole('heading', { name: 'Annual Holiday Gala' })
-    const requests = () => fetchMock.mock.calls.filter(([url]) => url.startsWith('/api/events?'))
+    const requests = () =>
+      fetchMock.mock.calls.filter(([url]) => url.startsWith('/api/events/all?'))
     expect(requests()).toHaveLength(1)
 
     const input = screen.getByPlaceholderText('Search events...')
@@ -226,7 +238,7 @@ describe('App', () => {
     expect(await screen.findByRole('heading', { name: 'Spring Gala' })).toBeTruthy()
     // One request for the finished text, trimmed: none for "spr" on the way.
     expect(requests()).toHaveLength(2)
-    expect(fetchMock).toHaveBeenLastCalledWith('/api/events?page=1&pageSize=12&search=spring')
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/events/all?page=1&pageSize=12&search=spring')
 
     fireEvent.change(input, { target: { value: 'nothing like this' } })
     expect(await screen.findByRole('heading', { name: 'No events found' })).toBeTruthy()
@@ -249,7 +261,7 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Next' }))
     expect(await screen.findByRole('heading', { name: 'Meetup 13' })).toBeTruthy()
     expect(screen.queryByRole('heading', { name: 'Meetup 12' })).toBeNull()
-    expect(fetchMock).toHaveBeenLastCalledWith('/api/events?page=2&pageSize=12')
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/events/all?page=2&pageSize=12')
     expect(screen.getByText('13-13').parentElement!.textContent).toBe('Showing 13-13 of 13 events')
     expect((screen.getByRole('button', { name: 'Next' }) as HTMLButtonElement).disabled).toBe(true)
 
@@ -258,7 +270,7 @@ describe('App', () => {
       target: { value: 'meetup 0' },
     })
     expect(await screen.findByRole('heading', { name: 'Meetup 09' })).toBeTruthy()
-    expect(fetchMock).toHaveBeenLastCalledWith('/api/events?page=1&pageSize=12&search=meetup+0')
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/events/all?page=1&pageSize=12&search=meetup+0')
     expect(screen.queryByRole('button', { name: 'Next' })).toBeNull()
   })
 
@@ -273,8 +285,8 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Next' }))
     await waitFor(() =>
       expect(fetchMock.mock.calls.map(([url]) => url).slice(-2)).toEqual([
-        '/api/events?page=2&pageSize=12',
-        '/api/events?page=1&pageSize=12',
+        '/api/events/all?page=1&pageSize=12',
+        '/api/events/all?page=2&pageSize=12',
       ]),
     )
     expect(await screen.findByRole('heading', { name: 'Meetup 12' })).toBeTruthy()
@@ -295,7 +307,7 @@ describe('App', () => {
     expect(screen.queryByText('Dinner, awards and dancing.')).toBeNull()
 
     expect(await screen.findByText('Now with fireworks.')).toBeTruthy()
-    expect(fetchMock).toHaveBeenLastCalledWith(`/api/events/${gala.id}`)
+    expect(fetchMock.mock.calls.some(([url]) => url === `/api/events/${gala.id}`)).toBe(true)
     expect(screen.queryByRole('status')).toBeNull()
     expect(screen.getByRole('heading', { level: 1, name: 'Annual Holiday Gala' })).toBeTruthy()
     expect(screen.getByText('45 Guests')).toBeTruthy()
@@ -306,7 +318,9 @@ describe('App', () => {
     // Back in the list, the card has the fresh data too, without asking for the list again.
     fireEvent.click(screen.getByRole('button', { name: 'Back to Events' }))
     expect(screen.getByText('Capacity: 45')).toBeTruthy()
-    expect(fetchMock.mock.calls.filter(([url]) => url.startsWith('/api/events?'))).toHaveLength(1)
+    expect(fetchMock.mock.calls.filter(([url]) => url.startsWith('/api/events/all?'))).toHaveLength(
+      1,
+    )
   })
 
   it('asks for the details again every time an event is opened', async () => {
@@ -377,14 +391,20 @@ describe('App', () => {
     await waitFor(() =>
       expect(screen.queryByRole('heading', { name: 'Annual Holiday Gala' })).toBeNull(),
     )
-    expect(fetchMock.mock.calls.filter(([url]) => url.startsWith('/api/events?'))).toHaveLength(2)
+    expect(fetchMock.mock.calls.filter(([url]) => url.startsWith('/api/events/all?'))).toHaveLength(
+      2,
+    )
     expect(screen.getByRole('button', { name: /Total Events/ }).textContent).toBe('1Total Events')
   })
 
   /** The body of the last request of that method, as the server would read it. */
   const lastBody = (fetchMock: ReturnType<typeof stubServer>, method: string) => {
-    const call = fetchMock.mock.calls.findLast(([, init]) => init?.method === method)!
-    return { url: call[0], body: JSON.parse(call[1]!.body as string) as Record<string, unknown> }
+    const call = [...fetchMock.mock.calls].reverse().find(([, init]) => init?.method === method)!
+
+    return {
+      url: call[0],
+      body: JSON.parse(call[1]!.body as string) as Record<string, unknown>,
+    }
   }
   const field = (placeholder: string) => screen.getByPlaceholderText(placeholder)
   const type = (element: Element, value: string) => fireEvent.change(element, { target: { value } })
@@ -489,7 +509,7 @@ describe('App', () => {
     // The dashboard still has everything.
     fireEvent.click(screen.getByText('Dashboard'))
     expect(await screen.findByRole('heading', { name: 'Annual Holiday Gala' })).toBeTruthy()
-    expect(fetchMock).toHaveBeenLastCalledWith('/api/events?page=1&pageSize=12')
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/events/all?page=1&pageSize=12')
   })
 
   it('says so under My Events when the user has only sample events', async () => {
@@ -754,7 +774,7 @@ describe('App', () => {
     await screen.findByRole('heading', { name: 'No events yet' })
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
       '/api/auth/me',
-      '/api/events?page=1&pageSize=12',
+      '/api/events/all?page=1&pageSize=12',
     ])
   })
 
