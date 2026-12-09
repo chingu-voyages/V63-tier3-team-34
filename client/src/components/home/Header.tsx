@@ -1,4 +1,4 @@
-import { CirclePlay, LayoutDashboard, Menu, UserRound } from 'lucide-react'
+import { LayoutDashboard, Menu, UserRound } from 'lucide-react'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import {
@@ -78,21 +78,14 @@ export function Header({
               Sign In
             </Button>
           )}
-          {/* The main button takes a host to their dashboard and everyone else to the demo. */}
-          {user ? (
+          {/* The main button takes a host to their dashboard. A visitor has none here: the guest
+              demo is opened from the homepage itself. */}
+          {user && (
             <Button className="hidden min-[581px]:inline-flex" asChild>
               <Link to="/eventdashboard">
                 <LayoutDashboard />
                 Dashboard
               </Link>
-            </Button>
-          ) : (
-            <Button
-              className={`hidden min-[581px]:inline-flex ${hiddenWhileLoading}`}
-              onClick={() => openModal('demo')}
-            >
-              <CirclePlay />
-              Try Demo ? Guest
             </Button>
           )}
           {user ? (

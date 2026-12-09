@@ -2,6 +2,8 @@ import { render, screen, fireEvent, within, waitFor } from '@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { eventStatus, type ApiEvent, type EventList } from './lib/events'
+import { saveEventDraft } from './components/dashboard/eventDraft'
+import { fakeIndexedDB } from './test-indexeddb'
 
 const ada = {
   id: '0b9d3f0e-6c1f-4f65-9d0f-3f1f0a3c8a11',
@@ -157,6 +159,8 @@ function stubServer(user: typeof ada | null, events: ApiEvent[] = []) {
 describe('App', () => {
   beforeEach(() => {
     window.history.replaceState({}, '', '/')
+    // What a guest's event form leaves behind while they sign in.
+    sessionStorage.clear()
     vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
     stubServer(null)
   })
@@ -807,6 +811,236 @@ describe('App', () => {
       '/api/auth/me',
       '/api/events/all?page=1&pageSize=12',
     ])
+  })
+
+  /** Walks the create-event form from its first step to its last, picking `photo` on the way. */
+  const fillInLaunchParty = (container: HTMLElement, photo: File) => {
+    type(field('Enter event title'), 'Launch Party')
+    type(field('Tell guests about your event...'), 'Drinks and demos.')
+    type(container.querySelector('input[type="date"]')!, '2999-03-04')
+    type(container.querySelector('input[type="time"]')!, '18:30')
+    type(field('Search for a city worldwide...'), 'HQ')
+    type(screen.getByRole('combobox'), 'Workshop')
+    fireEvent.change(container.querySelector('input[type="file"]')!, {
+      target: { files: [photo] },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    type(field('e.g. 50'), '40')
+    type(field('0 for free events'), '12.5')
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    // "Public Event" starts ticked; this event is private.
+    fireEvent.click(screen.getAllByRole('checkbox')[0])
+  }
+  const draftNotice = 'Your event is right where you left it.'
+
+  it('takes a visitor who tries the demo to the create-event form of the dashboard', async () => {
+    const fetchMock = stubServer(null)
+    render(<App />)
+    expect(screen.getByRole('link', { name: 'Try Guest Demo' }).getAttribute('href')).toBe('/demo')
+    // The header has no demo button of its own.
+    expect(within(screen.getByRole('banner')).queryByText(/Try Demo/)).toBeNull()
+    fireEvent.click(screen.getByRole('link', { name: 'Try Demo — Guest' }))
+
+    expect(await screen.findByRole('heading', { level: 2, name: 'Create Event' })).toBeTruthy()
+    expect(window.location.pathname).toBe('/demo')
+    expect(screen.getByRole('heading', { level: 1, name: 'Events Dashboard' })).toBeTruthy()
+    // A guest has no events and no account: the navigation and the profile are not there.
+    for (const page of ['Dashboard', 'My Events', 'My Invitations', 'Analytics']) {
+      expect(screen.queryByText(page)).toBeNull()
+    }
+    expect(screen.queryByRole('button', { name: 'Open navigation' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Log out' })).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    // Nothing is asked of the server that needs a login.
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/api/auth/me'])
+
+    fireEvent.click(screen.getByRole('link', { name: 'Back to home' }))
+    expect(window.location.pathname).toBe('/')
+  })
+
+  it('asks a guest to sign in instead of saving, and has their event ready to save afterwards', async () => {
+    vi.stubGlobal('indexedDB', fakeIndexedDB())
+    URL.createObjectURL = () => 'blob:launch'
+    URL.revokeObjectURL = () => {}
+    const guestFetch = stubServer(null)
+    window.history.replaceState({}, '', '/demo')
+    const guest = render(<App />)
+    await screen.findByRole('heading', { name: 'Create Event' })
+    fillInLaunchParty(
+      guest.container,
+      new File(['image bytes'], 'launch.png', { type: 'image/png' }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save Event' }))
+
+    // The same dialog as "Sign In" on the homepage, which leads on to the dashboard.
+    const dialog = await screen.findByRole('dialog', { name: 'Welcome to EventAI' })
+    expect(dialog.textContent).toContain('Everything you filled in will be waiting for you.')
+    expect(
+      within(dialog).getByRole('link', { name: 'Continue with GitHub' }).getAttribute('href'),
+    ).toBe('/api/auth/github?returnTo=%2Feventdashboard')
+    expect(
+      within(dialog).getByRole('link', { name: 'Continue with Google' }).getAttribute('href'),
+    ).toBe('/api/auth/google?returnTo=%2Feventdashboard')
+    // Nothing was uploaded or saved, and no success is claimed.
+    expect(guestFetch.mock.calls.map(([url]) => url)).toEqual(['/api/auth/me'])
+    expect(screen.queryByRole('heading', { name: 'Event Saved Successfully!' })).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+
+    // Logging in is a full-page trip: the app starts afresh on the dashboard, signed in.
+    guest.unmount()
+    const events: ApiEvent[] = []
+    const fetchMock = stubServer(ada, events)
+    window.history.replaceState({}, '', '/eventdashboard')
+    const { container } = render(<App />)
+
+    // The form is open on its last step, with the choices made there...
+    expect(await screen.findByText(draftNotice)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Log out' })).toBeTruthy()
+    expect(screen.getAllByRole<HTMLInputElement>('checkbox').map((box) => box.checked)).toEqual([
+      false,
+      true,
+    ])
+    // ...and everything from the steps before it, the picture included.
+    const value = (element: Element) => (element as HTMLInputElement).value
+    fireEvent.click(screen.getByRole('button', { name: 'Previous' }))
+    expect(value(field('e.g. 50'))).toBe('40')
+    expect(value(field('0 for free events'))).toBe('12.5')
+    fireEvent.click(screen.getByRole('button', { name: 'Previous' }))
+    expect(value(field('Enter event title'))).toBe('Launch Party')
+    expect(value(field('Tell guests about your event...'))).toBe('Drinks and demos.')
+    expect(value(container.querySelector('input[type="date"]')!)).toBe('2999-03-04')
+    expect(value(container.querySelector('input[type="time"]')!)).toBe('18:30')
+    expect(value(field('Search for a city worldwide...'))).toBe('HQ')
+    expect(value(screen.getByRole('combobox'))).toBe('Workshop')
+    expect(await screen.findByAltText('Event image preview')).toHaveProperty('src', 'blob:launch')
+    // Nothing is saved until the user says so.
+    expect(events).toEqual([])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save Event' }))
+    expect(await screen.findByRole('heading', { name: 'Event Saved Successfully!' })).toBeTruthy()
+    const upload = fetchMock.mock.calls.find(([url]) => url === '/api/uploads')![1]!
+    expect(upload.headers).toEqual({ 'Content-Type': 'image/png' })
+    expect((upload.body as File).name).toBe('launch.png')
+    expect(await (upload.body as File).text()).toBe('image bytes')
+    expect(lastBody(fetchMock, 'POST')).toEqual({
+      url: '/api/events',
+      body: {
+        title: 'Launch Party',
+        description: 'Drinks and demos.',
+        location: 'HQ',
+        eventType: 'Workshop',
+        startsAt: local(2999, 2, 4, 18, 30),
+        imageUrl: uploadedImageUrl,
+        maxGuests: 40,
+        admissionPrice: 12.5,
+        isPublic: false,
+        rsvpEnabled: true,
+      },
+    })
+
+    // The draft has served its purpose: the next event starts from an empty form.
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(screen.getByRole('heading', { level: 1, name: 'Launch Party' })).toBeTruthy()
+    expect(sessionStorage.length).toBe(0)
+    fireEvent.click(screen.getByText('Create Event'))
+    expect(value(field('Enter event title'))).toBe('')
+    expect(screen.queryByText(draftNotice)).toBeNull()
+  })
+
+  it('lets go of a draft when the user leaves its form on the dashboard', async () => {
+    await saveEventDraft(
+      { title: 'Launch Party', description: '', date: '', time: '', location: '', eventType: '' },
+      null,
+    )
+    stubServer(ada)
+    window.history.replaceState({}, '', '/eventdashboard')
+    render(<App />)
+    expect(await screen.findByText(draftNotice)).toBeTruthy()
+
+    fireEvent.click(screen.getByText('My Events'))
+    expect(sessionStorage.length).toBe(0)
+    fireEvent.click(screen.getByText('Create Event'))
+    expect(screen.queryByText(draftNotice)).toBeNull()
+    expect((field('Enter event title') as HTMLInputElement).value).toBe('')
+  })
+
+  it('fills the form in again for a guest who comes back without having signed in', async () => {
+    window.history.replaceState({}, '', '/demo')
+    const first = render(<App />)
+    await screen.findByRole('heading', { name: 'Create Event' })
+    URL.createObjectURL = () => 'blob:launch'
+    URL.revokeObjectURL = () => {}
+    fillInLaunchParty(
+      first.container,
+      new File(['image bytes'], 'launch.png', { type: 'image/png' }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save Event' }))
+    await screen.findByRole('dialog', { name: 'Welcome to EventAI' })
+
+    // Back from the GitHub or Google page, or a reload: still a guest, on the demo.
+    first.unmount()
+    render(<App />)
+    expect(await screen.findByText(draftNotice)).toBeTruthy()
+    // jsdom stores no files, as a browser may refuse to: the picture is asked for again.
+    expect(screen.getByRole('status').textContent).toContain('Its picture could not be kept')
+    fireEvent.click(screen.getByRole('button', { name: 'Previous' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Previous' }))
+    expect((field('Enter event title') as HTMLInputElement).value).toBe('Launch Party')
+    // Saving still asks for a login.
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save Event' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Welcome to EventAI' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    // Cancelling gives the event up and goes back to the homepage.
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(window.location.pathname).toBe('/')
+    expect(sessionStorage.length).toBe(0)
+  })
+
+  it('sends a signed-in user who opens the demo to their own dashboard', async () => {
+    stubServer(ada)
+    window.history.replaceState({}, '', '/demo')
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: 'No events yet' })).toBeTruthy()
+    expect(window.location.pathname).toBe('/eventdashboard')
+    expect(screen.getByRole('button', { name: 'Log out' })).toBeTruthy()
+  })
+
+  it('shows neither the demo nor the dashboard until the server has said who is signed in', async () => {
+    let answer!: (response: Response) => void
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => new Promise<Response>((resolve) => (answer = resolve))),
+    )
+    window.history.replaceState({}, '', '/demo')
+    render(<App />)
+    expect(screen.getByRole('status', { name: 'Checking whether you are signed in' })).toBeTruthy()
+    expect(screen.queryByRole('heading')).toBeNull()
+    answer(Response.json({ user: null }))
+    expect(await screen.findByRole('heading', { name: 'Create Event' })).toBeTruthy()
+  })
+
+  it('leads a guest whose sign-in failed on to the dashboard, where their event waits', async () => {
+    await saveEventDraft(
+      { title: 'Launch Party', description: '', date: '', time: '', location: '', eventType: '' },
+      null,
+    )
+    // The server sends every failed login to the homepage.
+    window.history.replaceState({}, '', '/?authError=access_denied')
+    render(<App />)
+    const dialog = screen.getByRole('dialog', { name: 'Welcome to EventAI' })
+    expect(within(dialog).getByRole('alert').textContent).toBe('The sign-in was cancelled.')
+    expect(
+      within(dialog).getByRole('link', { name: 'Continue with GitHub' }).getAttribute('href'),
+    ).toBe('/api/auth/github?returnTo=%2Feventdashboard')
+    expect(
+      within(dialog).getByRole('link', { name: 'Continue with Google' }).getAttribute('href'),
+    ).toBe('/api/auth/google?returnTo=%2Feventdashboard')
   })
 
   it('renders the homepage sections', () => {

@@ -27,12 +27,10 @@ export function CallToActionSection({
           </p>
         </div>
         <div className="flex gap-4.25 max-[1150px]:flex-col max-[850px]:flex-row max-[580px]:flex-col">
-          <Button
-            variant="outline"
-            className="bg-white text-primary"
-            onClick={() => setModal('demo')}
-          >
-            <Sparkles /> Try Guest Demo
+          <Button variant="outline" className="bg-white text-primary" asChild>
+            <Link to="/demo">
+              <Sparkles /> Try Guest Demo
+            </Link>
           </Button>
           {/* Hosting needs an account: signed-in users go to their dashboard, others sign in. */}
           {signedIn ? (

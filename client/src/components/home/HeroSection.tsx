@@ -50,8 +50,10 @@ export function HeroSection({
           {heroContent.description}
         </p>
         <div className="mt-5.75 flex gap-4 max-[1150px]:gap-2.5 max-[850px]:flex-col max-[580px]:flex-row">
-          <Button size="lg" onClick={() => setModal('demo')}>
-            <Sparkles /> Try Demo — Guest
+          <Button size="lg" asChild>
+            <Link to="/demo">
+              <Sparkles /> Try Demo — Guest
+            </Link>
           </Button>
           {user ? (
             <Button size="lg" variant="outline" asChild>

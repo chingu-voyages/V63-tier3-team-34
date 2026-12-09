@@ -44,6 +44,8 @@ import {
   updateEvent,
 } from '@/lib/events'
 import { toEventForm, toEventInput } from './eventForm'
+import { discardEventDraft, readEventDraft } from './eventDraft'
+import DashboardBanner from './DashboardBanner'
 
 type EventFilter = 'All' | 'Upcoming' | 'Ongoing' | 'Past'
 
@@ -97,7 +99,20 @@ export default function EventsDashboard({ account }: { account: User }) {
   const [searchQuery, setSearchQuery] = useState('')
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [statusFilter, setStatusFilter] = useState<EventFilter>('All')
-  const [selection, setSelection] = useState('Dashboard')
+  // The event a visitor set up as a guest ("Try Demo") before signing in. It is waiting in the
+  // browser, and the dashboard opens on the form with it, ready to be saved.
+  const [draft, setDraft] = useState(readEventDraft)
+  const [selection, setSelectionState] = useState(draft ? 'Create Event' : 'Dashboard')
+  /** Opens another page of the dashboard. */
+  const setSelection = (next: string) => {
+    setSelectionState(next)
+    // The draft is done with once its form is left, saved or not. Until then it stays in the
+    // browser, so reloading the page does not lose it.
+    if (draft && next !== 'Create Event') {
+      setDraft(null)
+      discardEventDraft()
+    }
+  }
   const [currentPage, setCurrentPage] = useState(1)
   const [showSuccessModal, setShowSuccessModal] = useState(false)
   // The ids of the events this user is invited to. The API cannot list those yet, so there are
@@ -639,43 +654,15 @@ export default function EventsDashboard({ account }: { account: User }) {
       {/* Main dashboard */}
       <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
         {/* Header / Hero banner */}
-        <section className="relative mb-6 flex min-h-48 flex-col justify-center overflow-hidden rounded-2xl bg-slate-900 p-6 text-white shadow-lg sm:flex-row sm:items-center sm:justify-between sm:p-8">
-          <img
-            src="https://images.unsplash.com/photo-1511795409834-ef04bbd61622?w=1600"
-            alt=""
-            className="absolute inset-0 h-full w-full object-cover opacity-50"
-          />
-
-          <div className="absolute inset-0 bg-gradient-to-r from-slate-950/90 via-indigo-950/60 to-transparent" />
-
-          <div className="relative z-10">
-            <button
-              onClick={() => setSidebarOpen(true)}
-              className="mb-4 rounded-lg bg-white/20 p-2 lg:hidden"
-              aria-label="Open navigation"
-            >
-              <Menu size={20} />
-            </button>
-
-            <h1 className="text-3xl font-extrabold tracking-tight sm:text-4xl">Events Dashboard</h1>
-
-            <p className="mt-2 text-sm text-indigo-100 sm:text-base">
-              Manage your events and stay organized
-            </p>
-          </div>
-
-          {/* {selection !== 'Create Event' ? (
-            <div
-              className="relative z-10 mt-6 inline-flex items-center justify-center gap-2 self-start rounded-lg bg-white px-5 py-3 text-sm font-bold text-indigo-700 shadow-md transition hover:bg-indigo-50 sm:mt-0"
-              onClick={() => {
-                setSelection('Create Event')
-              }}
-            >
-              <Plus size={18} />
-              Create Event
-            </div>
-          ) : null} */}
-        </section>
+        <DashboardBanner subtitle="Manage your events and stay organized">
+          <button
+            onClick={() => setSidebarOpen(true)}
+            className="mb-4 rounded-lg bg-white/20 p-2 lg:hidden"
+            aria-label="Open navigation"
+          >
+            <Menu size={20} />
+          </button>
+        </DashboardBanner>
 
         {/* "Dashboard" and "My Events" both list the user's events; only the first has the
             status cards above the list. */}
@@ -993,7 +980,7 @@ export default function EventsDashboard({ account }: { account: User }) {
 
         {/* Create Event */}
         {selection === 'Create Event' && (
-          <CreateEvent onSave={handleCreate} onCancel={handleCancel} />
+          <CreateEvent draft={draft ?? undefined} onSave={handleCreate} onCancel={handleCancel} />
         )}
       </main>
       {/* Event Saved Success Modal */}
