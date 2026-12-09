@@ -9,6 +9,8 @@ export interface Attendee {
   email: string
   status: InvitationResponse
   checkedInAt?: string | null
+  referralSource?: ReferralSource
+  referralOther?: string
 }
 
 export type RegistrationStatus = 'open' | 'accepted' | 'declined'
