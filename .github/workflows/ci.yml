@@ -5,9 +5,30 @@ on:
     branches: [main, development]
   pull_request:
 
+# A newer push replaces an older run on pull requests. Runs on main and development are
+# left to finish, so a deploy is never cut off halfway.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Deploy settings. None of them is a secret; the secrets live in Google Secret Manager
+# (see "Deployment" in the README). To switch the deploy off, put a placeholder that
+# contains "your-" in any of them: the deploy job is skipped while one is there.
+env:
+  # Prefix of everything the deploy uses: the Cloud Run services <APP_NAME>-server and
+  # <APP_NAME>-client, and the secrets <APP_NAME>-database-url and so on.
+  APP_NAME: events-ai
+  GCP_PROJECT_ID: events-ai-517217
+  # Region of the Cloud Run services and the Artifact Registry repository
+  GCP_REGION: us-central1
+  # Name of the Docker repository in Artifact Registry
+  GCP_ARTIFACT_REPO: apps
+  # How GitHub Actions signs in to Google Cloud (Workload Identity Federation, no key file)
+  GCP_WORKLOAD_IDENTITY_PROVIDER: projects/747762126549/locations/global/workloadIdentityPools/github/providers/github-actions
+  GCP_DEPLOY_SERVICE_ACCOUNT: github-deployer@events-ai-517217.iam.gserviceaccount.com
+  # Cloud SQL instance the server connects to (project:region:instance). Set to '' if
+  # Postgres is hosted outside Cloud SQL.
+  GCP_CLOUD_SQL_INSTANCE: events-ai-517217:us-central1:events-ai-db
 
 jobs:
   quality:
@@ -73,3 +94,131 @@ jobs:
       - name: Stop stack
         if: always()
         run: docker compose down -v
+
+  # The job-level `if` of the deploy job cannot read `env`, so this small job checks the
+  # placeholders for it.
+  deploy-config:
+    name: Deploy configured?
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - id: check
+        run: |
+          if env | grep -E '^(APP_NAME|GCP_[A-Z_]+)=' | grep -q 'your-'; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Deploy skipped: a deploy setting at the top of ci.yml is a placeholder."
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  # Runs after a push (a merge) to main or development, once the two jobs above pass.
+  # There is one production stack and both branches deploy to it: whichever was merged
+  # last is what is live.
+  deploy:
+    name: Deploy to Cloud Run
+    needs: [quality, docker, deploy-config]
+    if: needs.deploy-config.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    # One deploy at a time, even when both branches are pushed together.
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    environment:
+      name: production
+      url: ${{ steps.client.outputs.url }}
+    permissions:
+      contents: read
+      id-token: write # lets the job sign in to Google Cloud without a stored key
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Name this deployment
+        run: |
+          registry="$GCP_REGION-docker.pkg.dev"
+          {
+            echo "REGISTRY=$registry"
+            echo "SERVER_IMAGE=$registry/$GCP_PROJECT_ID/$GCP_ARTIFACT_REPO/$APP_NAME-server:$GITHUB_SHA"
+            echo "CLIENT_IMAGE=$registry/$GCP_PROJECT_ID/$GCP_ARTIFACT_REPO/$APP_NAME-client:$GITHUB_SHA"
+            # Defaults for every gcloud command below
+            echo "CLOUDSDK_CORE_PROJECT=$GCP_PROJECT_ID"
+            echo "CLOUDSDK_RUN_REGION=$GCP_REGION"
+          } >> "$GITHUB_ENV"
+
+      - uses: google-github-actions/auth@v3
+        with:
+          project_id: ${{ env.GCP_PROJECT_ID }}
+          workload_identity_provider: ${{ env.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ env.GCP_DEPLOY_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@v3
+
+      - name: Sign Docker in to Artifact Registry
+        run: gcloud auth configure-docker "$REGISTRY" --quiet
+
+      - name: Build and push the server image
+        run: |
+          docker build -t "$SERVER_IMAGE" server
+          docker push "$SERVER_IMAGE"
+
+      - name: Build and push the client image
+        run: |
+          # Vite bakes the key into the bundle, so it is needed at build time.
+          key="$(gcloud secrets versions access latest --secret "$APP_NAME-geoapify-api-key" 2>/dev/null || true)"
+          if [ -n "$key" ]; then
+            echo "::add-mask::$key"
+          else
+            echo "::warning::Could not read the secret $APP_NAME-geoapify-api-key: location autocomplete will be off in this build."
+          fi
+          docker build --build-arg VITE_GEOAPIFY_API_KEY="$key" -t "$CLIENT_IMAGE" client
+          docker push "$CLIENT_IMAGE"
+
+      - name: Deploy the server
+        id: server
+        run: |
+          flags=()
+          if [ -n "$GCP_CLOUD_SQL_INSTANCE" ]; then
+            flags+=(--set-cloudsql-instances "$GCP_CLOUD_SQL_INSTANCE")
+          fi
+          gcloud run deploy "$APP_NAME-server" \
+            --image "$SERVER_IMAGE" \
+            --allow-unauthenticated \
+            --update-secrets "DATABASE_URL=$APP_NAME-database-url:latest,GITHUB_CLIENT_ID=$APP_NAME-github-client-id:latest,GITHUB_CLIENT_SECRET=$APP_NAME-github-client-secret:latest" \
+            "${flags[@]}" \
+            --quiet
+          echo "url=$(gcloud run services describe "$APP_NAME-server" --format 'value(status.url)')" >> "$GITHUB_OUTPUT"
+
+      # nginx in the client image serves the app and proxies /api to the server.
+      - name: Deploy the client
+        id: client
+        env:
+          SERVER_URL: ${{ steps.server.outputs.url }}
+        run: |
+          gcloud run deploy "$APP_NAME-client" \
+            --image "$CLIENT_IMAGE" \
+            --allow-unauthenticated \
+            --port 80 \
+            --update-env-vars "API_UPSTREAM=$SERVER_URL" \
+            --quiet
+          echo "url=$(gcloud run services describe "$APP_NAME-client" --format 'value(status.url)')" >> "$GITHUB_OUTPUT"
+
+      # CLIENT_ORIGIN is the address users open: the server builds the GitHub login callback
+      # from it. It is only known once the client service exists, so it is set after the
+      # first deploy and left alone from then on.
+      - name: Tell the server its public URL
+        env:
+          CLIENT_URL: ${{ steps.client.outputs.url }}
+        run: |
+          current="$(gcloud run services describe "$APP_NAME-server" --format json |
+            jq -r '.spec.template.spec.containers[0].env[]? | select(.name == "CLIENT_ORIGIN") | .value')"
+          if [ "$current" != "$CLIENT_URL" ]; then
+            gcloud run services update "$APP_NAME-server" --update-env-vars "CLIENT_ORIGIN=$CLIENT_URL" --quiet
+          fi
+
+      - name: Smoke test the deployment
+        env:
+          CLIENT_URL: ${{ steps.client.outputs.url }}
+        run: |
+          curl -fsS --retry 5 --retry-delay 5 --retry-all-errors "$CLIENT_URL/" | grep -q '<div id="root"></div>'
+          curl -fsS --retry 5 --retry-delay 5 --retry-all-errors "$CLIENT_URL/api/health" | grep -q '"status":"ok"'

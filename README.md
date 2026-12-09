@@ -179,13 +179,39 @@ GitHub Actions runs on every push to `main` or `development` and every pull requ
 
 Both jobs must pass before merging.
 
-There is no deployment step yet. When the team picks a host, a deploy job goes at the end of this workflow.
+## Deployment
+
+The same workflow ends with a **Deploy to Cloud Run** job. It runs after a push (a merge) to `main` or `development`, once the two CI jobs pass, and never on pull requests.
+
+There is one production stack, the Cloud Run services `<APP_NAME>-server` and `<APP_NAME>-client`, and both branches deploy to it: whichever was merged last is what is live.
+
+The job builds both images, pushes them to Artifact Registry, deploys the server and then the client (nginx serves the app and proxies `/api` to the server), and finishes with the same smoke test as CI against the live URL. Users open the client service's URL.
+
+Its settings are in the `env:` block at the top of [ci.yml](./.github/workflows/ci.yml); none of them is a secret. Putting a placeholder that contains `your-` in any of them switches the deploy off. It deploys to the Google Cloud project `events-ai-517217`, which was set up once as follows (repeat this to move to another project):
+
+1. A project with billing, and the Cloud Run, Artifact Registry, Secret Manager and (if used) Cloud SQL APIs enabled.
+2. A Docker repository in Artifact Registry (`GCP_ARTIFACT_REPO`).
+3. A Postgres database: Cloud SQL (`GCP_CLOUD_SQL_INSTANCE`) or any hosted Postgres.
+4. A deploy service account (`GCP_DEPLOY_SERVICE_ACCOUNT`) that this repository may use through Workload Identity Federation (`GCP_WORKLOAD_IDENTITY_PROVIDER`). It needs Cloud Run Admin, Artifact Registry Writer, Service Account User on the runtime service account, and Secret Manager Secret Accessor on the Geoapify secret.
+5. These secrets in Secret Manager:
+
+   | Secret                            | Value                                                                                                  |
+   | --------------------------------- | ------------------------------------------------------------------------------------------------------ |
+   | `<APP_NAME>-database-url`         | `DATABASE_URL`. For Cloud SQL: `postgresql://USER:PASSWORD@/DB?host=/cloudsql/PROJECT:REGION:INSTANCE` |
+   | `<APP_NAME>-github-client-id`     | `GITHUB_CLIENT_ID` of a GitHub OAuth app for production (not the one used on localhost)                |
+   | `<APP_NAME>-github-client-secret` | `GITHUB_CLIENT_SECRET` of the same app                                                                 |
+   | `<APP_NAME>-geoapify-api-key`     | `VITE_GEOAPIFY_API_KEY`                                                                                |
+
+   The Cloud Run runtime service account (the project's default compute service account) needs Secret Manager Secret Accessor on the first three, and Cloud SQL Client when Cloud SQL is used.
+
+6. After the first deploy, register `<client URL>/api/auth/github/callback` as the callback URL of the production GitHub OAuth app. The job sets the server's `CLIENT_ORIGIN` to the client URL itself.
 
 ## Environment variables
 
 - **macOS / Linux (`make`) and production images:** Docker reads the root `.env`; copy [.env.example](./.env.example) to change ports or database credentials. Every value has a default.
 - **Windows (`npm run dev`):** the natively running server reads `server/.env`; copy `server/.env.example` to change `PORT`, `CLIENT_ORIGIN` (allowed CORS origin) or `DATABASE_URL`. Defaults work out of the box.
 - **Login with GitHub:** needs `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`. Put them in `server/.env` for development (`make dev` and `npm run dev` both read it) or in the root `.env` for the production images (`make up`). The comments in [server/.env.example](./server/.env.example) say where to create the OAuth app and which callback URL to register. Restart the server after changing them. Without them everything else still runs; only the login button fails (`?authError=not_configured`).
+- **Location autocomplete:** the event form needs `VITE_GEOAPIFY_API_KEY` (a [Geoapify](https://www.geoapify.com) key). Put it in `client/.env` for development (copy [client/.env.example](./client/.env.example); Vite does not read `server/.env`) or in the root `.env` for the production images, which bake it in when they build. Without it everything else still runs; only the location suggestions stay empty.
 - **Sample data:** in development the server gives every user without events 20 sample events, at startup and at login. `SEED_SAMPLE_DATA=false` switches that off and `SEED_SAMPLE_DATA=true` switches it on for the production images; it goes in the same files as the GitHub values. See "Sample data" in [server/AGENTS.md](./server/AGENTS.md).
 
 ## Our Team

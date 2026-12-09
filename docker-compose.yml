@@ -39,6 +39,9 @@ services:
   client:
     build:
       context: ./client
+      args:
+        # Baked into the bundle at build time; read from the root .env.
+        VITE_GEOAPIFY_API_KEY: ${VITE_GEOAPIFY_API_KEY:-}
     restart: unless-stopped
     ports:
       - '${CLIENT_PORT:-8080}:80'
