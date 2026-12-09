@@ -16,6 +16,7 @@ import {
 
 import { ApiError, EVENT_IMAGE_TYPES, eventImageProblem, uploadEventImage } from '@/lib/events'
 import { exampleUsers } from './exampleUsers'
+import { loadDraftImage, type EventDraft } from './eventDraft'
 
 export interface EventData {
   id?: string
@@ -42,10 +43,22 @@ export interface EventData {
 interface CreateEditEventProps {
   initialEvent?: EventData
   /**
+   * A new event that was filled in before, by a visitor who then had to sign in (`eventDraft.ts`).
+   * The form opens on its last step with everything in place, ready to be saved.
+   */
+  draft?: EventDraft
+  /**
+   * The visitor is not signed in ("Try Demo"). Uploading needs an account, so the picture that
+   * was picked is not uploaded: it is handed to `onSave` as a file.
+   */
+  signedOut?: boolean
+  /**
    * Saves the event. While the promise is pending the form shows that it is saving; when it
    * rejects, the form stays open and shows why (the messages of an `ApiError`).
+   *
+   * `image` is a picked picture that was not uploaded, which only happens with `signedOut`.
    */
-  onSave: (event: EventData) => Promise<void>
+  onSave: (event: EventData, image: File | null) => Promise<void>
   onCancel: () => void
 }
 
@@ -86,19 +99,28 @@ const defaultEvent: EventData = {
   image: '',
 }
 
-export default function CreateEvent({ initialEvent, onSave, onCancel }: CreateEditEventProps) {
-  const [activeTab, setActiveTab] = useState<Tab>('details')
-  const [event, setEvent] = useState<EventData>(initialEvent || defaultEvent)
+export default function CreateEvent({
+  initialEvent,
+  draft,
+  signedOut = false,
+  onSave,
+  onCancel,
+}: CreateEditEventProps) {
+  // What the form starts with: the event being edited, or the new one that was filled in before.
+  const initial = initialEvent ?? draft?.event
+  // A draft was walked through to the last step already, so that is where it opens.
+  const [activeTab, setActiveTab] = useState<Tab>(draft ? 'settings' : 'details')
+  const [event, setEvent] = useState<EventData>(initial || defaultEvent)
 
   // Number inputs hold text; '' is an empty field.
   const [maxGuests, setMaxGuests] = useState(
-    initialEvent?.maxGuests != null ? String(initialEvent.maxGuests) : '',
+    initial?.maxGuests != null ? String(initial.maxGuests) : '',
   )
   const [admissionPrice, setAdmissionPrice] = useState(
-    initialEvent?.admissionPrice != null ? String(initialEvent.admissionPrice) : '',
+    initial?.admissionPrice != null ? String(initial.admissionPrice) : '',
   )
-  const [isPublic, setIsPublic] = useState(initialEvent?.isPublic ?? true)
-  const [rsvpEnabled, setRsvpEnabled] = useState(initialEvent?.rsvpEnabled ?? true)
+  const [isPublic, setIsPublic] = useState(initial?.isPublic ?? true)
+  const [rsvpEnabled, setRsvpEnabled] = useState(initial?.rsvpEnabled ?? true)
   const [saving, setSaving] = useState(false)
   const [saveErrors, setSaveErrors] = useState<string[]>([])
   // A picture the user picked that is not on the server yet: it is uploaded when the form is
@@ -110,20 +132,20 @@ export default function CreateEvent({ initialEvent, onSave, onCancel }: CreateEd
   const [imageError, setImageError] = useState('')
   // Whether the picture could be shown; one that does not load falls back to the icon.
   const [imageBroken, setImageBroken] = useState(false)
+  // The picture of a draft that the browser did not keep, and that has to be picked again.
+  const [draftImageLost, setDraftImageLost] = useState(draft?.image === 'lost')
   const [citySuggestions, setCitySuggestions] = useState<CitySuggestion[]>([])
   const [isSearching, setIsSearching] = useState(false)
-  const [locationSelected, setLocationSelected] = useState(Boolean(initialEvent?.location))
+  const [locationSelected, setLocationSelected] = useState(Boolean(initial?.location))
   const [locationError, setLocationError] = useState('')
-  const [invitedGuests, setInvitedGuests] = useState<InvitedGuest[]>(
-    initialEvent?.invitedGuests ?? [],
-  )
+  const [invitedGuests, setInvitedGuests] = useState<InvitedGuest[]>(initial?.invitedGuests ?? [])
   const [guestSearch, setGuestSearch] = useState('')
   const [invitedSearch, setInvitedSearch] = useState('')
 
   const [selectedCoordinates, setSelectedCoordinates] = useState<{
     lat: number
     lon: number
-  } | null>(null)
+  } | null>(draft?.event.coordinates ?? null)
 
   const formRef = useRef<HTMLFormElement>(null)
   const imageInputRef = useRef<HTMLInputElement>(null)
@@ -202,6 +224,24 @@ export default function CreateEvent({ initialEvent, onSave, onCancel }: CreateEd
     return () => URL.revokeObjectURL(imagePreview)
   }, [imagePreview])
 
+  // The picture of a draft is stored apart from its other values and arrives a moment later.
+  useEffect(() => {
+    if (draft?.image !== 'kept') return
+    let cancelled = false
+    void loadDraftImage().then((file) => {
+      if (cancelled) return
+      if (!file) {
+        setDraftImageLost(true)
+        return
+      }
+      setImageFile(file)
+      setImagePreview(URL.createObjectURL(file))
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [draft])
+
   const updateField = (field: keyof EventData, value: string) => {
     setEvent((prev) => ({
       ...prev,
@@ -222,6 +262,7 @@ export default function CreateEvent({ initialEvent, onSave, onCancel }: CreateEd
     }
     setImageError('')
     setImageBroken(false)
+    setDraftImageLost(false)
     setImageFile(file)
     setImagePreview(URL.createObjectURL(file))
   }
@@ -252,23 +293,26 @@ export default function CreateEvent({ initialEvent, onSave, onCancel }: CreateEd
     setSaveErrors([])
     try {
       let image = event.image ?? ''
-      if (imageFile) {
+      if (imageFile && !signedOut) {
         image = await uploadEventImage(imageFile)
         // Remembered, so that saving again after an error does not upload the file twice.
         updateField('image', image)
         setImageFile(null)
       }
 
-      await onSave({
-        ...event,
-        image,
-        maxGuests: maxGuests === '' ? null : Number(maxGuests),
-        admissionPrice: admissionPrice === '' ? null : Number(admissionPrice),
-        isPublic,
-        rsvpEnabled,
-        invitedGuests,
-        coordinates: selectedCoordinates ?? undefined,
-      })
+      await onSave(
+        {
+          ...event,
+          image,
+          maxGuests: maxGuests === '' ? null : Number(maxGuests),
+          admissionPrice: admissionPrice === '' ? null : Number(admissionPrice),
+          isPublic,
+          rsvpEnabled,
+          invitedGuests,
+          coordinates: selectedCoordinates ?? undefined,
+        },
+        signedOut ? imageFile : null,
+      )
     } catch (error) {
       setSaveErrors(
         error instanceof ApiError
@@ -367,6 +411,22 @@ export default function CreateEvent({ initialEvent, onSave, onCancel }: CreateEd
             </button>
           ))}
         </div>
+
+        {/* A form that was filled in before signing in */}
+        {draft && (
+          <div
+            role="status"
+            className="mx-6 mt-4 rounded-lg border border-indigo-100 bg-indigo-50 px-4 py-3 text-xs text-indigo-900"
+          >
+            <p className="font-semibold">Your event is right where you left it.</p>
+
+            <p className="mt-1">
+              Check it over, then press Save Event.
+              {draftImageLost &&
+                ' Its picture could not be kept: choose it again under Event Details.'}
+            </p>
+          </div>
+        )}
 
         <form ref={formRef} onSubmit={handleSubmit}>
           {/* Event Details */}

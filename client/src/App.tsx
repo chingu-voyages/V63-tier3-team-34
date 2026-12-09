@@ -12,8 +12,11 @@ import { CallToActionSection } from '@/components/home/CallToActionSection'
 import { Footer } from '@/components/home/Footer'
 import { HomeDialog } from '@/components/home/HomeDialog'
 import EventDashboard from '@/components/dashboard/EventDashboard'
+import GuestDashboard from '@/components/dashboard/GuestDashboard'
+import { hasEventDraft } from '@/components/dashboard/eventDraft'
 import { AuthProvider } from '@/components/auth/AuthProvider'
 import { RequireAuth } from '@/components/auth/RequireAuth'
+import { SignInDialog } from '@/components/auth/SignInDialog'
 import { useAuth } from '@/lib/auth'
 
 function App() {
@@ -26,6 +29,8 @@ function App() {
             path="/eventdashboard"
             element={<RequireAuth>{(user) => <EventDashboard account={user} />}</RequireAuth>}
           />
+          {/* "Try Demo": the dashboard's create-event form for a visitor, who signs in to save. */}
+          <Route path="/demo" element={<GuestDashboard />} />
           {/* Everything else is open to visitors who are not signed in. */}
           <Route path="*" element={<AppContent />} />
         </Routes>
@@ -35,7 +40,7 @@ function App() {
 }
 
 function AppContent() {
-  const { pathname, hash } = useLocation()
+  const { pathname, search, hash } = useLocation()
   useEffect(() => {
     if (hash) document.getElementById(hash.slice(1))?.scrollIntoView?.()
     else window.scrollTo?.(0, 0)
@@ -116,10 +121,21 @@ function AppContent() {
         </Routes>
       </main>
       <Footer setModal={setModal} />
+      <SignInDialog
+        open={modal === 'signin'}
+        onOpenChange={(open) => {
+          if (!open) setModal(null)
+        }}
+        authError={authError}
+        // After logging in, the browser comes back to the page the dialog was opened on. The
+        // exception is a guest whose login from the demo failed, which lands them here with
+        // their event still waiting: the next attempt takes them on to the dashboard, where
+        // it is.
+        returnTo={authError && hasEventDraft() ? '/eventdashboard' : pathname + search + hash}
+      />
       <HomeDialog
         modal={modal}
         setModal={setModal}
-        authError={authError}
         city={city}
         setCity={setCity}
         joined={joined}
