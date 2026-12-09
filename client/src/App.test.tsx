@@ -723,6 +723,9 @@ describe('App', () => {
     expect(screen.getByRole('link', { name: 'Continue with GitHub' }).getAttribute('href')).toBe(
       '/api/auth/github?returnTo=%2Feventdashboard',
     )
+    expect(screen.getByRole('link', { name: 'Continue with Google' }).getAttribute('href')).toBe(
+      '/api/auth/google?returnTo=%2Feventdashboard',
+    )
     fireEvent.click(screen.getByRole('link', { name: 'Back to home' }))
     expect(window.location.pathname).toBe('/')
   })
@@ -793,13 +796,16 @@ describe('App', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
-  it('offers GitHub sign-in from the header and closes the dialog', async () => {
+  it('offers GitHub and Google sign-in from the header and closes the dialog', async () => {
     render(<App />)
     fireEvent.click(screen.getByRole('button', { name: 'Sign In' }))
     const dialog = screen.getByRole('dialog', { name: 'Welcome to EventAI' })
     expect(
       within(dialog).getByRole('link', { name: 'Continue with GitHub' }).getAttribute('href'),
     ).toBe('/api/auth/github?returnTo=%2F')
+    expect(
+      within(dialog).getByRole('link', { name: 'Continue with Google' }).getAttribute('href'),
+    ).toBe('/api/auth/google?returnTo=%2F')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
@@ -810,6 +816,9 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Sign In' }))
     expect(screen.getByRole('link', { name: 'Continue with GitHub' }).getAttribute('href')).toBe(
       '/api/auth/github?returnTo=%2Fevents%2Fai%3Fref%3Dshare%23details',
+    )
+    expect(screen.getByRole('link', { name: 'Continue with Google' }).getAttribute('href')).toBe(
+      '/api/auth/google?returnTo=%2Fevents%2Fai%3Fref%3Dshare%23details',
     )
   })
 
@@ -847,7 +856,7 @@ describe('App', () => {
     window.history.replaceState({}, '', '/?authError=access_denied')
     render(<App />)
     const dialog = screen.getByRole('dialog', { name: 'Welcome to EventAI' })
-    expect(within(dialog).getByRole('alert').textContent).toBe('The GitHub sign-in was cancelled.')
+    expect(within(dialog).getByRole('alert').textContent).toBe('The sign-in was cancelled.')
     // The code is taken out of the URL, so the next attempt does not come back to it.
     await waitFor(() => expect(window.location.search).toBe(''))
     expect(

@@ -200,17 +200,20 @@ Its settings are in the `env:` block at the top of [ci.yml](./.github/workflows/
    | `<APP_NAME>-database-url`         | `DATABASE_URL`. For Cloud SQL: `postgresql://USER:PASSWORD@/DB?host=/cloudsql/PROJECT:REGION:INSTANCE` |
    | `<APP_NAME>-github-client-id`     | `GITHUB_CLIENT_ID` of a GitHub OAuth app for production (not the one used on localhost)                |
    | `<APP_NAME>-github-client-secret` | `GITHUB_CLIENT_SECRET` of the same app                                                                 |
+   | `<APP_NAME>-google-client-id`     | `GOOGLE_CLIENT_ID` of a Google OAuth client (type "Web application")                                   |
+   | `<APP_NAME>-google-client-secret` | `GOOGLE_CLIENT_SECRET` of the same client                                                              |
    | `<APP_NAME>-geoapify-api-key`     | `VITE_GEOAPIFY_API_KEY`                                                                                |
 
-   The Cloud Run runtime service account (the project's default compute service account) needs Secret Manager Secret Accessor on the first three, and Cloud SQL Client when Cloud SQL is used.
+   The Cloud Run runtime service account (the project's default compute service account) needs Secret Manager Secret Accessor on all but the last, and Cloud SQL Client when Cloud SQL is used. All of them have to exist, or the server deploy fails.
 
-6. After the first deploy, register `<client URL>/api/auth/github/callback` as the callback URL of the production GitHub OAuth app. The job sets the server's `CLIENT_ORIGIN` to the client URL itself.
+6. After the first deploy, register `<client URL>/api/auth/github/callback` as the callback URL of the production GitHub OAuth app, and add `<client URL>/api/auth/google/callback` to the authorized redirect URIs of the Google OAuth client. The job sets the server's `CLIENT_ORIGIN` to the client URL itself.
 
 ## Environment variables
 
 - **macOS / Linux (`make`) and production images:** Docker reads the root `.env`; copy [.env.example](./.env.example) to change ports or database credentials. Every value has a default.
 - **Windows (`npm run dev`):** the natively running server reads `server/.env`; copy `server/.env.example` to change `PORT`, `CLIENT_ORIGIN` (allowed CORS origin) or `DATABASE_URL`. Defaults work out of the box.
 - **Login with GitHub:** needs `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`. Put them in `server/.env` for development (`make dev` and `npm run dev` both read it) or in the root `.env` for the production images (`make up`). The comments in [server/.env.example](./server/.env.example) say where to create the OAuth app and which callback URL to register. Restart the server after changing them. Without them everything else still runs; only the login button fails (`?authError=not_configured`).
+- **Login with Google:** needs `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, in the same files as the GitHub values. [server/.env.example](./server/.env.example) says where to create the OAuth client and which redirect URI to add. The app only asks Google for the basic sign-in scopes (`openid`, `email`, `profile`), which need no verification of the app by Google. Each provider is switched on by its own pair of values.
 - **Location autocomplete:** the event form needs `VITE_GEOAPIFY_API_KEY` (a [Geoapify](https://www.geoapify.com) key). Put it in `client/.env` for development (copy [client/.env.example](./client/.env.example); Vite does not read `server/.env`) or in the root `.env` for the production images, which bake it in when they build. Without it everything else still runs; only the location suggestions stay empty.
 - **Sample data:** in development the server gives every user without events 20 sample events, at startup and at login. `SEED_SAMPLE_DATA=false` switches that off and `SEED_SAMPLE_DATA=true` switches it on for the production images; it goes in the same files as the GitHub values. See "Sample data" in [server/AGENTS.md](./server/AGENTS.md).
 
