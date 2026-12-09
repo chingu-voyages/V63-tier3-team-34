@@ -7,7 +7,7 @@ If you are an AI assistant reading this: treat it as the complete API. Do not us
 ## Basics
 
 - **Base URL:** `/api`. From the React client, always use relative URLs such as `fetch('/api/events')`; the dev server and the production nginx both forward `/api` to this server. Called directly, the server is at `http://localhost:3000/api`.
-- **Format:** request and response bodies are JSON. Send `Content-Type: application/json` on every request that has a body.
+- **Format:** request and response bodies are JSON. Send `Content-Type: application/json` on every request that has a body. The one exception is [`POST /api/uploads`](#post-apiuploads), whose request body is an image file.
 - **Auth:** users log in with GitHub or Google. The server then sets an `HttpOnly` session cookie, which the browser sends back automatically on every `/api` request; client code never reads or stores a token. Creating an event needs a login, and only the host of an event (the user who created it) can change or delete it. Reading events works for anonymous visitors, and so does answering an invitation: a guest is identified by the secret token in their invitation link, not by a login. See [Logging in](#logging-in).
 - **CORS:** only the client origin (`http://localhost:5173` in development) may call the server directly from a browser. Relative `/api` URLs avoid the issue.
 
@@ -32,6 +32,7 @@ If you are an AI assistant reading this: treat it as the complete API. Do not us
 | `DELETE` | `/api/events/:id/invitations/:invitationId` | Uninvite a guest (host only)       | `204`, no body               |
 | `GET`    | `/api/invitations/:token`                   | A guest views their invitation     | `200` + invitation and event |
 | `PATCH`  | `/api/invitations/:token`                   | A guest accepts or declines        | `200` + invitation and event |
+| `POST`   | `/api/uploads`                              | Upload an image (login needed)     | `201` + the image's URL      |
 
 Things that do **not** exist:
 
@@ -42,7 +43,7 @@ Things that do **not** exist:
 - No endpoint lists the events a logged-in user is invited to.
 - No `PUT`. Updates use `PATCH`.
 - No paging, search or filtering anywhere except `GET /api/events`, and no choice of sort order there: see [`GET /api/events`](#get-apievents) for the order.
-- No image upload. An event stores a link to an image (`imageUrl`), not the image file.
+- No image file inside an event. An image is uploaded on its own with `POST /api/uploads`, and the event stores the URL that returns (`imageUrl`). There is no endpoint to list or delete uploaded images: the server deletes one when its event stops using it.
 - No `guestEmails` on an event. Guests are invited through the invitations endpoints; a `guestEmails` field sent when creating or changing an event is ignored.
 - No invitation emails: inviting a guest only stores the invitation. The host has to pass on the guest's link.
 - No RSVP for people who were not invited: nobody can add themselves to an event, also not to a public one. `isPublic` is only stored and returned.
@@ -136,7 +137,7 @@ Every endpoint that returns an event returns this shape:
 | `startsAt`       | string           | ISO 8601 date-time in UTC                                                                                                                     |
 | `endsAt`         | string or `null` | ISO 8601 date-time in UTC                                                                                                                     |
 | `eventType`      | string or `null` | Free text, e.g. `"Team Building"`. The server does not restrict the values                                                                    |
-| `imageUrl`       | string or `null` | Link to an image hosted somewhere else                                                                                                        |
+| `imageUrl`       | string or `null` | URL of the event's picture: the one `POST /api/uploads` returned for an uploaded file, or a link to an image hosted somewhere else            |
 | `maxGuests`      | number or `null` | Whole number, 1 or more: how many guests can accept. `null` means no limit                                                                    |
 | `admissionPrice` | number or `null` | 0 or more, at most 2 decimal places. No currency is stored. `null` means not set                                                              |
 | `isPublic`       | boolean          | `false` unless set                                                                                                                            |
@@ -300,7 +301,7 @@ These apply to both `POST` and `PATCH` on events.
 - **Text** (`title`, `description`, `location`, `eventType`) is trimmed of leading and trailing spaces.
 - **`title`** cannot be empty or only spaces.
 - **`eventType`** is free text of at most 50 characters. The server does not check it against a list.
-- **`imageUrl`** must be a full `http://` or `https://` link of at most 2048 characters. The server does not accept image files. A `blob:` URL from `URL.createObjectURL` or a `data:` URL is rejected: upload the image to a host first, then send the link it gives you.
+- **`imageUrl`** must be a full `http://` or `https://` link of at most 2048 characters. For an image file from the user's device, call [`POST /api/uploads`](#post-apiuploads) first and send the `url` it returns. A `blob:` URL from `URL.createObjectURL` or a `data:` URL is rejected: those only work in the browser tab that made them.
 - **`maxGuests`** must be a JSON number: a whole number of 1 or more. The string `"50"` is rejected, so convert form values with `Number(value)`.
 - **`admissionPrice`** must be a JSON number of 0 or more with at most 2 decimal places, such as `19.99`. The string `"19.99"` is rejected.
 - **`isPublic`, `rsvpEnabled`** must be `true` or `false`. The strings `"true"` and `"false"` are rejected.
@@ -312,19 +313,21 @@ These apply to both `POST` and `PATCH` on events.
 
 Every error response is JSON with an `error` string. Validation errors also have a `details` array with one message per problem.
 
-| Status | When                                                              | Body                                                          |
-| ------ | ----------------------------------------------------------------- | ------------------------------------------------------------- |
-| `400`  | The body or the id in the URL is invalid                          | `{ "error": "Validation failed", "details": ["...", "..."] }` |
-| `400`  | The body is not valid JSON                                        | `{ "error": "<message from the JSON parser>" }`               |
-| `401`  | The endpoint needs a login and there is no valid session          | `{ "error": "Authentication required" }`                      |
-| `403`  | The user is logged in but is not the host of the event            | `{ "error": "Only the host of this event can do that" }`      |
-| `404`  | No event has that id or share token                               | `{ "error": "Event not found" }`                              |
-| `404`  | The event has no invitation with that id                          | `{ "error": "Invitation not found" }`                         |
-| `404`  | No invitation has that token (also after the guest was uninvited) | `{ "error": "Invitation not found" }`                         |
-| `409`  | A guest answers but the event has `rsvpEnabled: false`            | `{ "error": "This event is not taking responses" }`           |
-| `409`  | A guest accepts but `maxGuests` guests have already accepted      | `{ "error": "This event is full" }`                           |
-| `404`  | The URL or method is not an endpoint                              | `{ "error": "Route not found: GET /api/whatever" }`           |
-| `500`  | Something broke on the server                                     | `{ "error": "Internal server error" }`                        |
+| Status | When                                                              | Body                                                              |
+| ------ | ----------------------------------------------------------------- | ----------------------------------------------------------------- |
+| `400`  | The body or the id in the URL is invalid                          | `{ "error": "Validation failed", "details": ["...", "..."] }`     |
+| `400`  | The body is not valid JSON                                        | `{ "error": "<message from the JSON parser>" }`                   |
+| `401`  | The endpoint needs a login and there is no valid session          | `{ "error": "Authentication required" }`                          |
+| `403`  | The user is logged in but is not the host of the event            | `{ "error": "Only the host of this event can do that" }`          |
+| `404`  | No event has that id or share token                               | `{ "error": "Event not found" }`                                  |
+| `404`  | The event has no invitation with that id                          | `{ "error": "Invitation not found" }`                             |
+| `404`  | No invitation has that token (also after the guest was uninvited) | `{ "error": "Invitation not found" }`                             |
+| `409`  | A guest answers but the event has `rsvpEnabled: false`            | `{ "error": "This event is not taking responses" }`               |
+| `413`  | An uploaded image is larger than 5 MB                             | `{ "error": "The image must be 5 MB or smaller" }`                |
+| `415`  | An upload is not a JPEG, PNG, WebP or AVIF image                  | `{ "error": "The image must be a JPEG, PNG, WebP or AVIF file" }` |
+| `409`  | A guest accepts but `maxGuests` guests have already accepted      | `{ "error": "This event is full" }`                               |
+| `404`  | The URL or method is not an endpoint                              | `{ "error": "Route not found: GET /api/whatever" }`               |
+| `500`  | Something broke on the server                                     | `{ "error": "Internal server error" }`                            |
 
 Validation messages you can get in `details`:
 
@@ -579,6 +582,8 @@ Content-Type: application/json
 
 Response `200`: the full updated event object. `updatedAt` has a new value; `id`, `shareToken` and `createdAt` never change.
 
+When `imageUrl` changes or is cleared, the server deletes the uploaded file behind the old value, so that URL stops working. An old value that links to an image hosted elsewhere is simply dropped.
+
 Errors: `401` if nobody is logged in, `400` if `:id` is not a UUID or validation fails, `404` if no event has that id, `403` if the logged-in user is not the host.
 
 ### `DELETE /api/events/:id`
@@ -588,7 +593,7 @@ Deletes an event permanently. **Host only:** needs a login, and the logged-in us
 - `:id` must be a UUID.
 - No request body.
 
-Response `204` with an **empty body**. Do not call `response.json()` on it.
+Response `204` with an **empty body**. Do not call `response.json()` on it. The event's uploaded image, if it has one, is deleted with it.
 
 Errors: `401` if nobody is logged in, `400` if `:id` is not a UUID, `404` if no event has that id (including one that was already deleted), `403` if the logged-in user is not the host.
 
@@ -710,6 +715,38 @@ Response `200`: the same shape as `GET /api/invitations/:token`, with the new `s
 
 Errors: `400` if validation fails, `404` if no invitation has that token, `409` if the event is not taking responses or is full. Show the `error` text of a `409` to the guest.
 
+### `POST /api/uploads`
+
+Uploads an image file and returns the URL it is stored at. **Needs a login.** Uploading does not change any event: send the returned `url` as the `imageUrl` of `POST /api/events` or `PATCH /api/events/:id` afterwards.
+
+- The request body is the file itself: the raw bytes, **not** JSON and **not** a `multipart/form-data` form. With `fetch`, pass the `File` from an `<input type="file">` as `body`.
+- `Content-Type` must be the file's image type (`file.type`), for example `image/png`.
+- Accepted: JPEG, PNG, WebP and AVIF, at most 5 MB. The server looks at the content of the file, not at its name or `Content-Type`, so a renamed GIF, SVG, HEIC or PDF is refused.
+
+Example request:
+
+```http
+POST /api/uploads
+Content-Type: image/png
+
+<the bytes of the file>
+```
+
+Response `201`:
+
+```json
+{
+  "url": "https://storage.googleapis.com/events-ai-517217-uploads/events/0b9d3f0e-6c1f-4f65-9d0f-3f1f0a3c8a11/5b0f4f0c-2d6e-4b7a-9a52-0d6c1f2b9e10.png"
+}
+```
+
+- `url` is public: anyone who has it can load the image, without a login. Use it as it is, in `imageUrl` and in `<img src>`.
+- In development the URL is on the client's own origin instead, such as `http://localhost:5173/api/uploads/events/<user id>/<image id>.png`, because the server keeps the files itself when no bucket is configured (`GCS_BUCKET`).
+- Every upload gets a new URL, also when the same file is sent twice.
+- An upload that never ends up on an event stays stored, so upload when the user saves the form rather than when they pick the file.
+
+Errors: `401` if nobody is logged in (checked before the file is read), `415` if the body is not an accepted image or `Content-Type` is not an image type, `413` if it is larger than 5 MB.
+
 ## Example client code
 
 A small typed wrapper around `fetch` that handles the empty `204` response and turns error responses into exceptions:
@@ -753,6 +790,17 @@ export const updateEvent = (id: string, input: UpdateEventInput) =>
   api<Event>(`/events/${id}`, { method: 'PATCH', body: JSON.stringify(input) })
 
 export const deleteEvent = (id: string) => api<void>(`/events/${id}`, { method: 'DELETE' })
+
+// `file` comes from <input type="file">. Returns the URL to send as `imageUrl`.
+// Throws "The image must be 5 MB or smaller" or "The image must be a JPEG, PNG, WebP or AVIF file".
+export const uploadImage = async (file: File) =>
+  (
+    await api<{ url: string }>('/uploads', {
+      method: 'POST',
+      headers: { 'Content-Type': file.type },
+      body: file,
+    })
+  ).url
 
 // Host only. Guests who were already invited come back in alreadyInvited, not as an error.
 export const inviteGuests = (eventId: string, guests: GuestInput[]) =>
@@ -812,7 +860,7 @@ How the create-event form maps to the API:
 | Date + Time            | `startsAt` (combined, see above)                                                     |
 | Location               | `location`                                                                           |
 | Event Type             | `eventType`                                                                          |
-| Image                  | `imageUrl` (a link, not the file)                                                    |
+| Image                  | `imageUrl`: upload the file with `POST /api/uploads` first, then send its `url`      |
 | Invite Guests          | Not an event field: call `POST /api/events/:id/invitations` after creating the event |
 | Maximum Guest Capacity | `maxGuests`                                                                          |
 | Admission Price        | `admissionPrice`                                                                     |
@@ -823,10 +871,11 @@ How the create-event form maps to the API:
 
 Update this file whenever an endpoint or a validation rule changes. The source of truth is:
 
-- Routes: `src/app.ts`, `src/routes/auth.ts`, `src/routes/events.ts`, `src/routes/invitations.ts`, `src/routes/health.ts`
+- Routes: `src/app.ts`, `src/routes/auth.ts`, `src/routes/events.ts`, `src/routes/invitations.ts`, `src/routes/uploads.ts`, `src/routes/health.ts`
 - Which routes need a login: the ones with `requireAuth` (`src/middleware/require-auth.ts`)
 - Input validation: `src/schemas/events-schema.ts`, `src/schemas/invitations-schema.ts`, `src/schemas/auth-schema.ts`
-- Business rules: `src/services/events-service.ts`, `src/services/invitations-service.ts`, `src/services/auth-service.ts`
+- Business rules: `src/services/events-service.ts`, `src/services/invitations-service.ts`, `src/services/auth-service.ts`, `src/services/uploads-service.ts`
+- Uploaded images: which files are accepted in `src/storage/image-type.ts`, where they are kept in `src/storage/index.ts`
 - GitHub and Google specifics: `src/auth/oauth-providers.ts`
 - Error responses: `src/middleware/error-handler.ts`
 - Database columns: `src/db/schema.ts`

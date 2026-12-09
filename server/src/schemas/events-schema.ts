@@ -50,7 +50,8 @@ const eventType = z
   .transform((value) => value || null)
   .nullable()
 
-// A link only: the server does not store image files. localhost is allowed for development.
+// A link: the URL that POST /api/uploads returned for an uploaded file, or an image hosted
+// anywhere else. localhost is allowed for development.
 const imageUrlError = { error: 'imageUrl must be an http or https URL' }
 const imageUrl = z.preprocess(
   emptyToNull,

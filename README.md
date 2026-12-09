@@ -189,11 +189,25 @@ The job builds both images, pushes them to Artifact Registry, deploys the server
 
 Its settings are in the `env:` block at the top of [ci.yml](./.github/workflows/ci.yml); none of them is a secret. Putting a placeholder that contains `your-` in any of them switches the deploy off. It deploys to the Google Cloud project `events-ai-517217`, which was set up once as follows (repeat this to move to another project):
 
-1. A project with billing, and the Cloud Run, Artifact Registry, Secret Manager and (if used) Cloud SQL APIs enabled.
+1. A project with billing, and the Cloud Run, Artifact Registry, Secret Manager, Cloud Storage and (if used) Cloud SQL APIs enabled.
 2. A Docker repository in Artifact Registry (`GCP_ARTIFACT_REPO`).
 3. A Postgres database: Cloud SQL (`GCP_CLOUD_SQL_INSTANCE`) or any hosted Postgres.
-4. A deploy service account (`GCP_DEPLOY_SERVICE_ACCOUNT`) that this repository may use through Workload Identity Federation (`GCP_WORKLOAD_IDENTITY_PROVIDER`). It needs Cloud Run Admin, Artifact Registry Writer, Service Account User on the runtime service account, and Secret Manager Secret Accessor on the Geoapify secret.
-5. These secrets in Secret Manager:
+4. A Cloud Storage bucket for the event images that users upload (`GCP_UPLOADS_BUCKET`). Browsers load the images straight from the bucket, so everyone may read its objects, and the server writes and deletes them as the Cloud Run runtime service account:
+
+   ```sh
+   BUCKET=gs://events-ai-517217-uploads
+   RUNTIME_SA="$(gcloud projects describe events-ai-517217 --format 'value(projectNumber)')-compute@developer.gserviceaccount.com"
+
+   gcloud storage buckets create "$BUCKET" --project events-ai-517217 --location us-central1 --uniform-bucket-level-access
+   # Anyone can open an image by its address, but not list what is in the bucket.
+   gcloud storage buckets add-iam-policy-binding "$BUCKET" --member allUsers --role roles/storage.legacyObjectReader
+   gcloud storage buckets add-iam-policy-binding "$BUCKET" --member "serviceAccount:$RUNTIME_SA" --role roles/storage.objectUser
+   ```
+
+   Without the bucket the deploy still succeeds, but uploading an image fails with a `500`.
+
+5. A deploy service account (`GCP_DEPLOY_SERVICE_ACCOUNT`) that this repository may use through Workload Identity Federation (`GCP_WORKLOAD_IDENTITY_PROVIDER`). It needs Cloud Run Admin, Artifact Registry Writer, Service Account User on the runtime service account, and Secret Manager Secret Accessor on the Geoapify secret.
+6. These secrets in Secret Manager:
 
    | Secret                            | Value                                                                                                  |
    | --------------------------------- | ------------------------------------------------------------------------------------------------------ |
@@ -206,7 +220,7 @@ Its settings are in the `env:` block at the top of [ci.yml](./.github/workflows/
 
    The Cloud Run runtime service account (the project's default compute service account) needs Secret Manager Secret Accessor on all but the last, and Cloud SQL Client when Cloud SQL is used. All of them have to exist, or the server deploy fails.
 
-6. After the first deploy, register `<client URL>/api/auth/github/callback` as the callback URL of the production GitHub OAuth app, and add `<client URL>/api/auth/google/callback` to the authorized redirect URIs of the Google OAuth client. The job sets the server's `CLIENT_ORIGIN` to the client URL itself.
+7. After the first deploy, register `<client URL>/api/auth/github/callback` as the callback URL of the production GitHub OAuth app, and add `<client URL>/api/auth/google/callback` to the authorized redirect URIs of the Google OAuth client. The job sets the server's `CLIENT_ORIGIN` to the client URL itself.
 
 ## Environment variables
 
@@ -215,6 +229,7 @@ Its settings are in the `env:` block at the top of [ci.yml](./.github/workflows/
 - **Login with GitHub:** needs `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`. Put them in `server/.env` for development (`make dev` and `npm run dev` both read it) or in the root `.env` for the production images (`make up`). The comments in [server/.env.example](./server/.env.example) say where to create the OAuth app and which callback URL to register. Restart the server after changing them. Without them everything else still runs; only the login button fails (`?authError=not_configured`).
 - **Login with Google:** needs `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, in the same files as the GitHub values. [server/.env.example](./server/.env.example) says where to create the OAuth client and which redirect URI to add. The app only asks Google for the basic sign-in scopes (`openid`, `email`, `profile`), which need no verification of the app by Google. Each provider is switched on by its own pair of values.
 - **Location autocomplete:** the event form needs `VITE_GEOAPIFY_API_KEY` (a [Geoapify](https://www.geoapify.com) key). Put it in `client/.env` for development (copy [client/.env.example](./client/.env.example); Vite does not read `server/.env`) or in the root `.env` for the production images, which bake it in when they build. Without it everything else still runs; only the location suggestions stay empty.
+- **Event images:** an image a user uploads for an event is stored by the server, and the event keeps its address. With `GCS_BUCKET` set, the images go to that Google Cloud Storage bucket, which is what the deploy does (see "Deployment"). Without it, which is the default everywhere else, they are files in `server/uploads` (`UPLOADS_DIR`) that the server serves itself at `/api/uploads/...`. That folder is not in git, and inside the production images (`make up`) it lasts only as long as the container.
 - **Sample data:** in development the server gives every user without events 20 sample events, at startup and at login. `SEED_SAMPLE_DATA=false` switches that off and `SEED_SAMPLE_DATA=true` switches it on for the production images; it goes in the same files as the GitHub values. See "Sample data" in [server/AGENTS.md](./server/AGENTS.md).
 
 ## Our Team

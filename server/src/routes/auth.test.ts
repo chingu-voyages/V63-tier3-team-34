@@ -9,6 +9,8 @@ const config = vi.hoisted(() => ({
   nodeEnv: 'test',
   databaseUrl: 'postgresql://postgres:postgres@localhost:5432/app',
   seedSampleData: false,
+  gcsBucket: '',
+  uploadsDir: '/tmp/uploads-not-used-by-these-tests',
   oauth: {
     github: { clientId: 'gh-id', clientSecret: 'gh-secret' },
     google: { clientId: 'google-id', clientSecret: 'google-secret' },
