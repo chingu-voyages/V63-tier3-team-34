@@ -113,9 +113,9 @@ export default function EventMetrics({ event, attendees }: EventMetricsProps) {
   }
 
   return (
-    <div role="tabpanel" className="p-2 sm:p-2">
+    <div role="tabpanel" className="p-2 sm:p-0">
       {/* Attendance Performance */}
-      <section className="border-b bg-white p-5 sm:p-6">
+      <section className="border-t border-slate-100 bg-white p-5 sm:p-8">
         <div className="mb-5">
           <h2 className="text-lg font-bold text-slate-900">Attendance Performance</h2>
           <p className="mt-1 text-sm text-slate-500">
