@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { useAuth, type User } from '@/lib/auth'
 import { GitHubSignInButton } from './GitHubSignInButton'
+import { GoogleSignInButton } from './GoogleSignInButton'
 
 /**
  * Makes a page signed-in only: `<RequireAuth>{(user) => <Page account={user} />}</RequireAuth>`.
@@ -33,10 +34,14 @@ export function RequireAuth({ children }: { children: (user: User) => ReactNode 
           <div>
             <h1 className="text-2xl font-bold tracking-tight">Sign in to open your dashboard</h1>
             <p className="mt-2 text-sm text-muted-foreground">
-              Creating and managing events needs an account. Sign in with GitHub to continue.
+              Creating and managing events needs an account. Sign in with GitHub or Google to
+              continue.
             </p>
           </div>
-          <GitHubSignInButton returnTo={pathname + search + hash} className="w-full" />
+          <div className="flex w-full flex-col gap-3">
+            <GitHubSignInButton returnTo={pathname + search + hash} className="w-full" />
+            <GoogleSignInButton returnTo={pathname + search + hash} className="w-full" />
+          </div>
           <Link
             to="/"
             className="text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-ring"

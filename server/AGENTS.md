@@ -8,7 +8,7 @@ If you are an AI assistant reading this: treat it as the complete API. Do not us
 
 - **Base URL:** `/api`. From the React client, always use relative URLs such as `fetch('/api/events')`; the dev server and the production nginx both forward `/api` to this server. Called directly, the server is at `http://localhost:3000/api`.
 - **Format:** request and response bodies are JSON. Send `Content-Type: application/json` on every request that has a body.
-- **Auth:** users log in with GitHub. The server then sets an `HttpOnly` session cookie, which the browser sends back automatically on every `/api` request; client code never reads or stores a token. Creating an event needs a login, and only the host of an event (the user who created it) can change or delete it. Reading events works for anonymous visitors, and so does answering an invitation: a guest is identified by the secret token in their invitation link, not by a login. See [Logging in](#logging-in).
+- **Auth:** users log in with GitHub or Google. The server then sets an `HttpOnly` session cookie, which the browser sends back automatically on every `/api` request; client code never reads or stores a token. Creating an event needs a login, and only the host of an event (the user who created it) can change or delete it. Reading events works for anonymous visitors, and so does answering an invitation: a guest is identified by the secret token in their invitation link, not by a login. See [Logging in](#logging-in).
 - **CORS:** only the client origin (`http://localhost:5173` in development) may call the server directly from a browser. Relative `/api` URLs avoid the issue.
 
 ## Endpoints at a glance
@@ -18,6 +18,7 @@ If you are an AI assistant reading this: treat it as the complete API. Do not us
 | `GET`    | `/api`                                      | Confirm the API is reachable       | `200`                        |
 | `GET`    | `/api/health`                               | Check that the server is up        | `200`                        |
 | `GET`    | `/api/auth/github`                          | Start a GitHub login (a link)      | `302` redirect               |
+| `GET`    | `/api/auth/google`                          | Start a Google login (a link)      | `302` redirect               |
 | `GET`    | `/api/auth/me`                              | Get the logged-in user, if any     | `200` + user                 |
 | `POST`   | `/api/auth/logout`                          | Log out                            | `204`, no body               |
 | `POST`   | `/api/events`                               | Create an event (login needed)     | `201` + event                |
@@ -34,8 +35,8 @@ If you are an AI assistant reading this: treat it as the complete API. Do not us
 
 Things that do **not** exist:
 
-- No email/password login, no sign-up form and no "forgot password". An account is created the first time someone logs in with GitHub.
-- No Google login (or any provider other than GitHub) yet.
+- No email/password login, no sign-up form and no "forgot password". An account is created the first time someone logs in with GitHub or Google.
+- No login provider other than GitHub and Google.
 - No endpoint to edit or delete a user, and none to list or search users.
 - No endpoint lists everyone's events, other users' events or public events. `GET /api/events` returns only the events the logged-in user hosts.
 - No endpoint lists the events a logged-in user is invited to.
@@ -51,10 +52,12 @@ Things that do **not** exist:
 
 Login is a full-page redirect, not a `fetch` call:
 
-1. The client sends the browser to `/api/auth/github` with a normal link: `<a href="/api/auth/github">Continue with GitHub</a>`. Do not use `fetch` and do not use a React Router `<Link>` for this.
-2. The server redirects to GitHub, where the user approves.
-3. GitHub sends the browser back to the server, which creates the user (first login only), sets the session cookie and redirects to the client: to `/`, or to the path given in `returnTo`.
+1. The client sends the browser to `/api/auth/github` or `/api/auth/google` with a normal link: `<a href="/api/auth/github">Continue with GitHub</a>`. Do not use `fetch` and do not use a React Router `<Link>` for this.
+2. The server redirects to GitHub or Google, where the user approves.
+3. The provider sends the browser back to the server, which creates the user (first login only), sets the session cookie and redirects to the client: to `/`, or to the path given in `returnTo`.
 4. The client calls `GET /api/auth/me` when it loads to find out who is logged in.
+
+Both providers end in the same kind of account. Someone who logs in with GitHub and later with Google is the same user when both accounts have the same verified email address.
 
 Details:
 
@@ -63,11 +66,11 @@ Details:
 
   | `authError`        | Meaning                                                                |
   | ------------------ | ---------------------------------------------------------------------- |
-  | `access_denied`    | The user pressed Cancel on the GitHub page                             |
-  | `email_unverified` | The GitHub account has no verified primary email address               |
+  | `access_denied`    | The user pressed Cancel on the GitHub or Google page                   |
+  | `email_unverified` | The GitHub or Google account has no verified email address             |
   | `invalid_state`    | The login took more than 10 minutes or was not started here. Try again |
-  | `provider_error`   | GitHub could not be reached or rejected the login. Try again           |
-  | `not_configured`   | The server has no GitHub client id/secret (see `.env.example`)         |
+  | `provider_error`   | The provider could not be reached or rejected the login. Try again     |
+  | `not_configured`   | The server has no client id/secret for that provider (`.env.example`)  |
 
 - **Session length:** 30 days from login, or until `POST /api/auth/logout`.
 - **The cookie:** named `session`, `HttpOnly` (JavaScript cannot read it) and `SameSite=Lax`. `fetch('/api/...')` sends it by default; no `credentials` option or `Authorization` header is needed.
@@ -85,16 +88,16 @@ Details:
 }
 ```
 
-| Field       | Type             | Notes                                                                                       |
-| ----------- | ---------------- | ------------------------------------------------------------------------------------------- |
-| `id`        | string (UUID)    | Set by the server. The same value as `hostId` on the events this user created               |
-| `email`     | string           | Lower-cased and verified by GitHub, so it can be compared with the `email` of an invitation |
-| `firstName` | string           | Never empty. The GitHub username when the GitHub profile has no name                        |
-| `lastName`  | string           | `""` when the provider only knows one name. Never `null`                                    |
-| `avatarUrl` | string or `null` | Profile picture hosted by GitHub                                                            |
-| `createdAt` | string           | ISO 8601 date-time in UTC of the first login                                                |
+| Field       | Type             | Notes                                                                                      |
+| ----------- | ---------------- | ------------------------------------------------------------------------------------------ |
+| `id`        | string (UUID)    | Set by the server. The same value as `hostId` on the events this user created              |
+| `email`     | string           | Lower-cased and verified by the provider, so it can be compared with an invitation `email` |
+| `firstName` | string           | Never empty. The GitHub username, or the start of the Google email, when there is no name  |
+| `lastName`  | string           | `""` when the provider only knows one name. Never `null`                                   |
+| `avatarUrl` | string or `null` | Profile picture hosted by GitHub or Google                                                 |
+| `createdAt` | string           | ISO 8601 date-time in UTC of the first login                                               |
 
-The name and picture are copied from GitHub at the first login and not refreshed afterwards. There is no `role` field: whether someone is the host of an event is `event.hostId === user.id`.
+The name and picture are copied from the provider at the first login and not refreshed afterwards. There is no `role` field: whether someone is the host of an event is `event.hostId === user.id`.
 
 ## The event object
 
@@ -341,7 +344,7 @@ Validation messages you can get in `details`:
 - `guests: "not-an-email" is not a valid email address`
 - `status must be accepted or declined`
 - `firstName must be a string`, `firstName must be at most 100 characters` (same for `lastName`)
-- `provider must be one of github`
+- `provider must be one of github, google`
 - `page must be a whole number of at least 1`, `page must be at most 1000000`
 - `pageSize must be a whole number from 1 to 100`
 - `status must be one of upcoming, ongoing, past`
@@ -374,15 +377,15 @@ Response `200`:
 
 `uptime` is the number of seconds the server has been running.
 
-### `GET /api/auth/github`
+### `GET /api/auth/github` and `GET /api/auth/google`
 
 Starts a login. Open it with a link or `window.location.assign(...)`, never with `fetch`; see [Logging in](#logging-in).
 
 - Optional query parameter `returnTo`: the client path to land on afterwards, e.g. `/api/auth/github?returnTo=/eventdashboard`.
 
-Response `302`: a redirect to GitHub. The login ends with a redirect back to the client, to `returnTo` on success or to `/?authError=<code>` on failure.
+Response `302`: a redirect to GitHub or Google. The login ends with a redirect back to the client, to `returnTo` on success or to `/?authError=<code>` on failure.
 
-(GitHub sends the browser back through `GET /api/auth/github/callback`. The client never calls that URL itself.)
+(The provider sends the browser back through `GET /api/auth/github/callback` or `GET /api/auth/google/callback`. The client never calls those URLs itself.)
 
 ### `GET /api/auth/me`
 
@@ -734,6 +737,8 @@ export const logout = () => api<void>('/auth/logout', { method: 'POST' })
 // Login is a page navigation, not a fetch: <a href={githubLoginUrl('/eventdashboard')}>
 export const githubLoginUrl = (returnTo = '/') =>
   `/api/auth/github?returnTo=${encodeURIComponent(returnTo)}`
+export const googleLoginUrl = (returnTo = '/') =>
+  `/api/auth/google?returnTo=${encodeURIComponent(returnTo)}`
 
 // Throws "Authentication required" when nobody is logged in; check getCurrentUser() first.
 export const createEvent = (input: CreateEventInput) =>
@@ -822,6 +827,6 @@ Update this file whenever an endpoint or a validation rule changes. The source o
 - Which routes need a login: the ones with `requireAuth` (`src/middleware/require-auth.ts`)
 - Input validation: `src/schemas/events-schema.ts`, `src/schemas/invitations-schema.ts`, `src/schemas/auth-schema.ts`
 - Business rules: `src/services/events-service.ts`, `src/services/invitations-service.ts`, `src/services/auth-service.ts`
-- GitHub specifics: `src/auth/oauth-providers.ts`
+- GitHub and Google specifics: `src/auth/oauth-providers.ts`
 - Error responses: `src/middleware/error-handler.ts`
 - Database columns: `src/db/schema.ts`

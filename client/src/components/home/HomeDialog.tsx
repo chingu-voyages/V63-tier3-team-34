@@ -10,15 +10,17 @@ import { featuredEvent } from '@/data/events'
 import { Check, MapPin, Zap } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { GitHubSignInButton } from '@/components/auth/GitHubSignInButton'
+import { GoogleSignInButton } from '@/components/auth/GoogleSignInButton'
 
 /** Why a login failed, by the `authError` code the server puts in the URL (see server/AGENTS.md). */
+// The code does not say which provider the login was with, so the messages fit both.
 const authErrorMessages: Record<string, string> = {
-  access_denied: 'The GitHub sign-in was cancelled.',
+  access_denied: 'The sign-in was cancelled.',
   email_unverified:
-    'Your GitHub account has no verified primary email address. Verify one on GitHub, then try again.',
+    'That account has no verified email address. Verify one with GitHub or Google, then try again.',
   invalid_state: 'That sign-in took too long or was not started here. Please try again.',
-  provider_error: 'GitHub could not complete the sign-in. Please try again.',
-  not_configured: 'GitHub sign-in is not set up on this server yet.',
+  provider_error: 'The sign-in could not be completed. Please try again.',
+  not_configured: 'That sign-in option is not set up on this server yet.',
 }
 
 export function HomeDialog({
@@ -66,7 +68,7 @@ export function HomeDialog({
             {modal === 'demo'
               ? 'Try a local preview of our frictionless RSVP. No account or credit card needed.'
               : modal === 'signin'
-                ? 'Sign in with your GitHub account to create and manage your events.'
+                ? 'Sign in with your GitHub or Google account to create and manage your events.'
                 : modal === 'location'
                   ? 'Choose a nearby city to explore this event browsing preview.'
                   : `${modal} information will be available when EventAI launches. This homepage is a preview.`}
@@ -92,7 +94,12 @@ export function HomeDialog({
             {authErrorMessages[authError] ?? 'Sign-in failed. Please try again.'}
           </p>
         )}
-        {modal === 'signin' && <GitHubSignInButton returnTo={pathname + search + hash} />}
+        {modal === 'signin' && (
+          <div className="flex flex-col gap-3">
+            <GitHubSignInButton returnTo={pathname + search + hash} />
+            <GoogleSignInButton returnTo={pathname + search + hash} />
+          </div>
+        )}
         {modal === 'location' && (
           <div className="flex flex-col gap-3">
             {['Miami', 'Miami Beach', 'Fort Lauderdale'].map((location) => (

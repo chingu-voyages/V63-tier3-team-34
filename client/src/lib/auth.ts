@@ -33,3 +33,6 @@ export function useAuth(): Auth {
 /** Where to send the browser to log in. `returnTo` is the client path to come back to. */
 export const githubLoginUrl = (returnTo: string): string =>
   `/api/auth/github?returnTo=${encodeURIComponent(returnTo)}`
+
+export const googleLoginUrl = (returnTo: string): string =>
+  `/api/auth/google?returnTo=${encodeURIComponent(returnTo)}`

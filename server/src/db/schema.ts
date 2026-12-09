@@ -14,8 +14,8 @@ import {
 /** 22 URL-safe characters that cannot be guessed. Used for links that work without a login. */
 export const generateToken = (): string => randomBytes(16).toString('base64url')
 
-// GitHub only for now. A second provider is a new entry here and in auth/oauth-providers.ts.
-export const oauthProviders = ['github'] as const
+// Another provider is a new entry here, in config.ts and in auth/oauth-providers.ts.
+export const oauthProviders = ['github', 'google'] as const
 export type OAuthProvider = (typeof oauthProviders)[number]
 
 export const users = pgTable('users', {

@@ -184,7 +184,7 @@ jobs:
           gcloud run deploy "$APP_NAME-server" \
             --image "$SERVER_IMAGE" \
             --allow-unauthenticated \
-            --update-secrets "DATABASE_URL=$APP_NAME-database-url:latest,GITHUB_CLIENT_ID=$APP_NAME-github-client-id:latest,GITHUB_CLIENT_SECRET=$APP_NAME-github-client-secret:latest" \
+            --update-secrets "DATABASE_URL=$APP_NAME-database-url:latest,GITHUB_CLIENT_ID=$APP_NAME-github-client-id:latest,GITHUB_CLIENT_SECRET=$APP_NAME-github-client-secret:latest,GOOGLE_CLIENT_ID=$APP_NAME-google-client-id:latest,GOOGLE_CLIENT_SECRET=$APP_NAME-google-client-secret:latest" \
             "${flags[@]}" \
             --quiet
           echo "url=$(gcloud run services describe "$APP_NAME-server" --format 'value(status.url)')" >> "$GITHUB_OUTPUT"
