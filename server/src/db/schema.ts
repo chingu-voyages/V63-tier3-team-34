@@ -69,7 +69,8 @@ export const events = pgTable('events', {
   startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
   endsAt: timestamp('ends_at', { withTimezone: true }),
   eventType: text('event_type'),
-  // A link to an image hosted elsewhere; the server does not store image files.
+  // The URL of the event's picture: an uploaded image (services/uploads-service.ts) or a link to
+  // one hosted elsewhere. The image file itself is never in the database.
   imageUrl: text('image_url'),
   maxGuests: integer('max_guests'),
   admissionPrice: numeric('admission_price', { precision: 10, scale: 2, mode: 'number' }),

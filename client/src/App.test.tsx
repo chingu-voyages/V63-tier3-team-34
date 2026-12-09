@@ -90,8 +90,11 @@ function listEvents(events: ApiEvent[], query: URLSearchParams): EventList {
 /**
  * Stands in for the server: answers /api/auth/me with `user`, lists `events` on /api/events,
  * returns one of them on /api/events/:id, and accepts a logout. Creating, changing and deleting
- * an event changes the `events` array that was passed in.
+ * an event changes the `events` array that was passed in. An uploaded image is stored nowhere:
+ * every upload is answered with `uploadedImageUrl`.
  */
+const uploadedImageUrl = 'https://storage.example.com/events/ada/launch.png'
+
 function stubServer(user: typeof ada | null, events: ApiEvent[] = []) {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (url === '/api/auth/me') return Response.json({ user })
@@ -138,6 +141,10 @@ function stubServer(user: typeof ada | null, events: ApiEvent[] = []) {
       }
       return Response.json(events[index])
     }
+    if (url === '/api/uploads' && init?.method === 'POST') {
+      if (!user) return new Response(null, { status: 401 })
+      return Response.json({ url: uploadedImageUrl }, { status: 201 })
+    }
     if (url === '/api/auth/logout' && init?.method === 'POST') {
       return new Response(null, { status: 204 })
     }
@@ -155,6 +162,9 @@ describe('App', () => {
   })
   afterEach(() => {
     vi.unstubAllGlobals()
+    // Only there in the tests that put them there: jsdom has no object URLs.
+    Reflect.deleteProperty(URL, 'createObjectURL')
+    Reflect.deleteProperty(URL, 'revokeObjectURL')
   })
   it('renders the events dashboard for a signed-in user', async () => {
     stubServer(ada)
@@ -423,7 +433,14 @@ describe('App', () => {
     type(container.querySelector('input[type="time"]')!, '18:30')
     type(field('Search for a city worldwide...'), 'HQ')
     type(screen.getByRole('combobox'), 'Workshop')
-    type(screen.getByLabelText('Image link'), 'https://images.example.com/launch.png')
+    // The image is a file from the user's device. jsdom cannot make the preview URL itself.
+    const photo = new File(['image bytes'], 'launch.png', { type: 'image/png' })
+    URL.createObjectURL = () => 'blob:launch'
+    URL.revokeObjectURL = () => {}
+    fireEvent.change(container.querySelector('input[type="file"]')!, {
+      target: { files: [photo] },
+    })
+    expect(screen.getByAltText('Event image preview')).toHaveProperty('src', 'blob:launch')
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
     type(field('e.g. 50'), '40')
     type(field('0 for free events'), '12.5')
@@ -433,6 +450,13 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save Event' }))
 
     expect(await screen.findByRole('heading', { name: 'Event Saved Successfully!' })).toBeTruthy()
+    // Saving sends the file first, as it is...
+    expect(fetchMock).toHaveBeenCalledWith('/api/uploads', {
+      method: 'POST',
+      headers: { 'Content-Type': 'image/png' },
+      body: photo,
+    })
+    // ...and then the event.
     expect(lastBody(fetchMock, 'POST')).toEqual({
       url: '/api/events',
       body: {
@@ -441,7 +465,8 @@ describe('App', () => {
         location: 'HQ',
         eventType: 'Workshop',
         startsAt: local(2999, 2, 4, 18, 30),
-        imageUrl: 'https://images.example.com/launch.png',
+        // The address the upload was stored at, not the file and not its preview.
+        imageUrl: uploadedImageUrl,
         maxGuests: 40,
         admissionPrice: 12.5,
         isPublic: false,
@@ -596,7 +621,10 @@ describe('App', () => {
     expect(value(container.querySelector('input[type="time"]')!)).toBe('19:00')
     expect(value(field('Search for a city worldwide...'))).toBe('Grand Ballroom')
     expect(value(screen.getByRole('combobox'))).toBe('Social')
-    expect(value(screen.getByLabelText('Image link'))).toBe('https://images.example.com/gala.png')
+    expect(screen.getByAltText('Event image preview')).toHaveProperty(
+      'src',
+      'https://images.example.com/gala.png',
+    )
 
     type(field('Enter event title'), 'Winter Gala')
     type(container.querySelector('input[type="date"]')!, '2999-12-06')

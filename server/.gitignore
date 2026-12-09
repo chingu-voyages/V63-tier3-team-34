@@ -9,6 +9,9 @@ dist
 .env.*
 !.env.example
 
+# Uploaded event images, when no bucket is configured (UPLOADS_DIR)
+uploads
+
 # Logs
 logs
 *.log

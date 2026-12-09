@@ -97,6 +97,37 @@ export async function deleteEvent(id: string): Promise<void> {
   if (!response.ok && response.status !== 404) throw await toApiError(response)
 }
 
+/** The kinds of image file an event's picture can be. The server accepts the same four. */
+export const EVENT_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/avif']
+export const MAX_EVENT_IMAGE_BYTES = 5 * 1024 * 1024
+
+/**
+ * Why a file cannot be an event's picture, or `null` when it can. Asked before uploading, so
+ * the user hears about a wrong file when they pick it; the server checks again.
+ */
+export function eventImageProblem(file: Pick<File, 'type' | 'size'>): string | null {
+  if (!EVENT_IMAGE_TYPES.includes(file.type)) {
+    return 'Choose a JPEG, PNG, WebP or AVIF image.'
+  }
+  if (file.size > MAX_EVENT_IMAGE_BYTES) return 'Choose an image of 5 MB or smaller.'
+  return null
+}
+
+/**
+ * Uploads an image file and resolves to its URL, which is what an event stores as `imageUrl`.
+ * Needs a signed-in user. Rejects with an ApiError when refused.
+ */
+export async function uploadEventImage(file: File): Promise<string> {
+  // The file itself is the request body: no JSON and no form around it.
+  const response = await fetch('/api/uploads', {
+    method: 'POST',
+    headers: { 'Content-Type': file.type },
+    body: file,
+  })
+  if (!response.ok) throw await toApiError(response)
+  return ((await response.json()) as { url: string }).url
+}
+
 /** The statuses `GET /api/events` can filter by. */
 export type ApiEventStatus = 'upcoming' | 'ongoing' | 'past'
 

@@ -16,6 +16,20 @@ vi.mock('../db/sessions-repo.js', () => ({
   findUserBySessionId: vi.fn(),
 }))
 
+// Uploaded images: a storage that only records what it is asked to remove.
+vi.mock('../storage/index.js', () => ({
+  imagesOnDisk: false,
+  DISK_IMAGES_PATH: '/api/uploads',
+  imageStorage: {
+    save: vi.fn(),
+    remove: vi.fn(),
+    keyFromUrl: (url: string) =>
+      url.startsWith('https://storage.example.com/')
+        ? url.slice('https://storage.example.com/'.length)
+        : null,
+  },
+}))
+
 const {
   createEvent,
   findEventById,
@@ -26,6 +40,7 @@ const {
   deleteEvent,
 } = await import('../db/events-repo.js')
 const { findUserBySessionId } = await import('../db/sessions-repo.js')
+const { imageStorage } = await import('../storage/index.js')
 const { app } = await import('../app.js')
 
 const invalidDate = (name: string) =>
@@ -71,6 +86,7 @@ beforeEach(() => {
   vi.mocked(findEventByShareToken).mockReset()
   vi.mocked(updateEvent).mockReset()
   vi.mocked(deleteEvent).mockReset()
+  vi.mocked(imageStorage.remove).mockReset().mockResolvedValue()
   // Any request that carries a session cookie is treated as the host being logged in.
   vi.mocked(findUserBySessionId).mockReset().mockResolvedValue(host)
 })
@@ -709,5 +725,87 @@ describe('DELETE /api/events/:id', () => {
     const res = await request(app).delete('/api/events/not-a-uuid').set('Cookie', sessionCookie)
     expect(res.status).toBe(400)
     expect(deleteEvent).not.toHaveBeenCalled()
+  })
+})
+
+describe('the uploaded image of an event', () => {
+  const key = (userId: string, file: string) => `events/${userId}/${file}`
+  const urlOf = (imageKey: string) => `https://storage.example.com/${imageKey}`
+
+  const oldKey = key(host.id, '5b0f4f0c-2d6e-4b7a-9a52-0d6c1f2b9e10.png')
+  const newKey = key(host.id, '9c1e7a34-8f0b-4c2d-b6a1-3e5f7a9b1c2d.jpg')
+  const withImage: Event = { ...sample, imageUrl: urlOf(oldKey) }
+
+  const patch = (body: object) =>
+    request(app).patch(`/api/events/${sample.id}`).set('Cookie', sessionCookie).send(body)
+  const remove = () => request(app).delete(`/api/events/${sample.id}`).set('Cookie', sessionCookie)
+
+  it('is removed when the event gets another image', async () => {
+    vi.mocked(findEventById).mockResolvedValue(withImage)
+    vi.mocked(updateEvent).mockResolvedValue({ ...withImage, imageUrl: urlOf(newKey) })
+    const res = await patch({ imageUrl: urlOf(newKey) })
+    expect(res.status).toBe(200)
+    expect(imageStorage.remove).toHaveBeenCalledExactlyOnceWith(oldKey)
+  })
+
+  it('is removed when the image is taken off the event', async () => {
+    vi.mocked(findEventById).mockResolvedValue(withImage)
+    vi.mocked(updateEvent).mockResolvedValue({ ...withImage, imageUrl: null })
+    await patch({ imageUrl: null })
+    expect(imageStorage.remove).toHaveBeenCalledExactlyOnceWith(oldKey)
+  })
+
+  it('is removed when the event is deleted', async () => {
+    vi.mocked(findEventById).mockResolvedValue(withImage)
+    vi.mocked(deleteEvent).mockResolvedValue(true)
+    const res = await remove()
+    expect(res.status).toBe(204)
+    expect(imageStorage.remove).toHaveBeenCalledExactlyOnceWith(oldKey)
+  })
+
+  it('is kept when an update leaves the image as it is', async () => {
+    vi.mocked(findEventById).mockResolvedValue(withImage)
+    vi.mocked(updateEvent).mockResolvedValue({ ...withImage, title: 'Kickoff v2' })
+    await patch({ title: 'Kickoff v2' })
+    await patch({ title: 'Kickoff v2', imageUrl: withImage.imageUrl })
+    expect(imageStorage.remove).not.toHaveBeenCalled()
+  })
+
+  it('is kept when the update or the delete is refused', async () => {
+    vi.mocked(findEventById).mockResolvedValue({ ...withImage, hostId: null })
+    expect((await patch({ imageUrl: null })).status).toBe(403)
+    expect((await remove()).status).toBe(403)
+    expect(imageStorage.remove).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['an image hosted elsewhere', 'https://images.unsplash.com/photo-1517457373958?w=600'],
+    [
+      'an image another user uploaded',
+      urlOf(
+        key('11111111-1111-4111-8111-111111111111', '5b0f4f0c-2d6e-4b7a-9a52-0d6c1f2b9e10.png'),
+      ),
+    ],
+    ['a stored file that is not an event image', urlOf('avatars/ada.png')],
+    ['a key that climbs out of the user folder', urlOf(`events/${host.id}/../../secrets.png`)],
+  ])('leaves %s alone', async (_name, imageUrl) => {
+    vi.mocked(findEventById).mockResolvedValue({ ...sample, imageUrl })
+    vi.mocked(updateEvent).mockResolvedValue({ ...sample, imageUrl: null })
+    vi.mocked(deleteEvent).mockResolvedValue(true)
+    await patch({ imageUrl: null })
+    await remove()
+    expect(imageStorage.remove).not.toHaveBeenCalled()
+  })
+
+  it('still changes and deletes the event when the file cannot be removed', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.mocked(imageStorage.remove).mockRejectedValue(new Error('bucket is gone'))
+    vi.mocked(findEventById).mockResolvedValue(withImage)
+    vi.mocked(updateEvent).mockResolvedValue({ ...withImage, imageUrl: null })
+    vi.mocked(deleteEvent).mockResolvedValue(true)
+    expect((await patch({ imageUrl: null })).status).toBe(200)
+    expect((await remove()).status).toBe(204)
+    expect(logged).toHaveBeenCalledTimes(2)
+    logged.mockRestore()
   })
 })

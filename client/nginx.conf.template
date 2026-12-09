@@ -25,6 +25,10 @@ server {
 
     location /api/ {
         proxy_pass $api_upstream;
+        # Event images are uploaded through here and may be 5 MB (POST /api/uploads). nginx stops
+        # at 1 MB unless told otherwise; the bit of room on top lets the server be the one to
+        # refuse a file that is too large, with a message the app can show.
+        client_max_body_size 6m;
         proxy_http_version 1.1;
         # Send the upstream's own host name (Cloud Run routes on it), and use it for TLS
         # when the upstream is https. The host the browser asked for goes in X-Forwarded-Host.
