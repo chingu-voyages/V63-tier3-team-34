@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { BrowserRouter, Link, Route, Routes, useLocation, useSearchParams } from 'react-router-dom'
 import { EventsPage } from '@/pages/EventsPage'
 import { EventDetailsPage } from '@/pages/EventDetailsPage'
+import { RsvpPage } from '@/pages/RsvpPage'
 import { Header } from '@/components/home/Header'
 import { HeroSection } from '@/components/home/HeroSection'
 import { StatsSection } from '@/components/home/StatsSection'
@@ -31,6 +32,8 @@ function App() {
           />
           {/* "Try Demo": the dashboard's create-event form for a visitor, who signs in to save. */}
           <Route path="/demo" element={<GuestDashboard />} />
+          {/* A guest's personal link from the invitation email. No login needed. */}
+          <Route path="/rsvp/:token" element={<RsvpPage />} />
           {/* Everything else is open to visitors who are not signed in. */}
           <Route path="*" element={<AppContent />} />
         </Routes>
