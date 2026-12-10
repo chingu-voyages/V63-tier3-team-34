@@ -216,11 +216,13 @@ Its settings are in the `env:` block at the top of [ci.yml](./.github/workflows/
    | `<APP_NAME>-github-client-secret` | `GITHUB_CLIENT_SECRET` of the same app                                                                 |
    | `<APP_NAME>-google-client-id`     | `GOOGLE_CLIENT_ID` of a Google OAuth client (type "Web application")                                   |
    | `<APP_NAME>-google-client-secret` | `GOOGLE_CLIENT_SECRET` of the same client                                                              |
+   | `<APP_NAME>-resend-api-key`       | `RESEND_API_KEY`: an API key of the Resend account in which the domain of `MAIL_FROM` is verified      |
    | `<APP_NAME>-geoapify-api-key`     | `VITE_GEOAPIFY_API_KEY`                                                                                |
 
    The Cloud Run runtime service account (the project's default compute service account) needs Secret Manager Secret Accessor on all but the last, and Cloud SQL Client when Cloud SQL is used. All of them have to exist, or the server deploy fails.
 
-7. After the first deploy, register `<client URL>/api/auth/github/callback` as the callback URL of the production GitHub OAuth app, and add `<client URL>/api/auth/google/callback` to the authorized redirect URIs of the Google OAuth client. The job sets the server's `CLIENT_ORIGIN` to the client URL itself.
+7. For the invitation emails: a domain verified at [resend.com/domains](https://resend.com/domains) (Resend lists the DNS records to add at the domain's registrar), and `MAIL_FROM` at the top of ci.yml set to an address on it. It is a bare address such as `invites@example.com`, because the deploy passes it in a comma-separated list.
+8. After the first deploy, register `<client URL>/api/auth/github/callback` as the callback URL of the production GitHub OAuth app, and add `<client URL>/api/auth/google/callback` to the authorized redirect URIs of the Google OAuth client. The job sets the server's `CLIENT_ORIGIN` to the client URL itself.
 
 ## Environment variables
 
