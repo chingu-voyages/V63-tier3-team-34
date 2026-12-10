@@ -63,9 +63,12 @@ const invitation: Invitation = {
   email: 'grace@example.com',
   firstName: 'Grace',
   lastName: 'Hopper',
+  phone: null,
   status: 'pending',
   token: 'N-BmF19VFtFEA6IPMJqotw',
   respondedAt: null,
+  userId: null,
+  emailSentAt: null,
   createdAt: new Date('2026-11-20T00:00:00Z'),
   updatedAt: new Date('2026-11-20T00:00:00Z'),
 }
@@ -109,9 +112,12 @@ describe('POST /api/events/:id/invitations', () => {
           email: 'grace@example.com',
           firstName: 'Grace',
           lastName: 'Hopper',
+          phone: null,
           status: 'pending',
           token: 'N-BmF19VFtFEA6IPMJqotw',
           respondedAt: null,
+          userId: null,
+          emailSentAt: null,
           createdAt: '2026-11-20T00:00:00.000Z',
           updatedAt: '2026-11-20T00:00:00.000Z',
         },
@@ -130,6 +136,19 @@ describe('POST /api/events/:id/invitations', () => {
     expect(createInvitations).toHaveBeenCalledWith(event.id, [
       { email: 'grace@example.com' },
       { email: 'alan@example.com', firstName: null, lastName: null },
+    ])
+  })
+
+  it('stores a phone number as it was typed and a blank one as null', async () => {
+    await invite({
+      guests: [
+        { email: 'grace@example.com', phone: ' +1 (555) 010-0199 ' },
+        { email: 'alan@example.com', phone: ' ' },
+      ],
+    })
+    expect(createInvitations).toHaveBeenCalledWith(event.id, [
+      { email: 'grace@example.com', phone: '+1 (555) 010-0199' },
+      { email: 'alan@example.com', phone: null },
     ])
   })
 
@@ -221,6 +240,16 @@ describe('POST /api/events/:id/invitations', () => {
       'names that are not text or too long',
       { guests: [{ email: 'grace@example.com', firstName: 5, lastName: 'x'.repeat(101) }] },
       ['firstName must be a string', 'lastName must be at most 100 characters'],
+    ],
+    [
+      'a phone number with letters in it',
+      { guests: [{ email: 'grace@example.com', phone: 'call me' }] },
+      ['phone must be a phone number, e.g. +1 555 010 0199'],
+    ],
+    [
+      'a phone number that is too long',
+      { guests: [{ email: 'grace@example.com', phone: '1'.repeat(31) }] },
+      ['phone must be at most 30 characters'],
     ],
   ])('rejects %s', async (_name, body, details) => {
     const res = await invite(body)
@@ -388,6 +417,52 @@ describe('PATCH /api/invitations/:token', () => {
     expect(res.body.invitation).toMatchObject({ firstName: 'Grace', lastName: null })
   })
 
+  it('lets the guest give a phone number, and keeps the one on file when none is sent', async () => {
+    givenState({ invitation: { phone: '555 0100' } })
+    const kept = await request(app).patch(url).send({ status: 'accepted' })
+    expect(kept.body.invitation.phone).toBe('555 0100')
+    const changed = await request(app).patch(url).send({ status: 'accepted', phone: '555 0199' })
+    expect(changed.body.invitation.phone).toBe('555 0199')
+    const cleared = await request(app).patch(url).send({ status: 'accepted', phone: '' })
+    expect(cleared.body.invitation.phone).toBeNull()
+  })
+
+  it('leaves the invitation without an account when the guest is not signed in', async () => {
+    givenState({})
+    const res = await request(app).patch(url).send({ status: 'accepted' })
+    expect(res.body.invitation.userId).toBeNull()
+  })
+
+  it('attaches the invitation to the account of a guest who is signed in', async () => {
+    givenState({})
+    const res = await request(app)
+      .patch(url)
+      .set('Cookie', sessionCookie)
+      .send({ status: 'accepted' })
+    expect(res.status).toBe(200)
+    expect(res.body.invitation.userId).toBe(host.id)
+  })
+
+  it('keeps the account an invitation is already attached to', async () => {
+    givenState({ invitation: { userId: otherUserId, status: 'accepted' } })
+    const res = await request(app)
+      .patch(url)
+      .set('Cookie', sessionCookie)
+      .send({ status: 'declined' })
+    expect(res.body.invitation).toMatchObject({ userId: otherUserId, status: 'declined' })
+  })
+
+  it('answers as a guest when the session cookie is no longer valid', async () => {
+    givenState({})
+    vi.mocked(findUserBySessionId).mockResolvedValue(undefined)
+    const res = await request(app)
+      .patch(url)
+      .set('Cookie', sessionCookie)
+      .send({ status: 'accepted' })
+    expect(res.status).toBe(200)
+    expect(res.body.invitation.userId).toBeNull()
+  })
+
   it('lets a guest change their answer', async () => {
     givenState({ invitation: { status: 'accepted' } })
     const res = await request(app).patch(url).send({ status: 'declined' })
@@ -448,6 +523,11 @@ describe('PATCH /api/invitations/:token', () => {
       { status: 'accepted', firstName: 5 },
       ['firstName must be a string'],
     ],
+    [
+      'a phone number that is not one',
+      { status: 'accepted', phone: 'abc' },
+      ['phone must be a phone number, e.g. +1 555 010 0199'],
+    ],
   ])('rejects %s', async (_name, body, details) => {
     const res = await request(app).patch(url).send(body)
     expect(res.status).toBe(400)
@@ -457,13 +537,20 @@ describe('PATCH /api/invitations/:token', () => {
 
   it('cannot change the email, event or token of an invitation', async () => {
     givenState({})
-    const res = await request(app)
-      .patch(url)
-      .send({ status: 'accepted', email: 'evil@example.com', eventId: otherUserId, token: 'x' })
+    const res = await request(app).patch(url).send({
+      status: 'accepted',
+      email: 'evil@example.com',
+      eventId: otherUserId,
+      token: 'x',
+      userId: otherUserId,
+      emailSentAt: '2026-11-21T00:00:00Z',
+    })
     expect(res.body.invitation).toMatchObject({
       email: 'grace@example.com',
       eventId: event.id,
       token: invitation.token,
+      userId: null,
+      emailSentAt: null,
     })
   })
 })

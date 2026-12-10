@@ -2,7 +2,7 @@ import { and, asc, count, eq, ne } from 'drizzle-orm'
 import { db } from './index.js'
 import { events, invitations, type Event, type Invitation, type NewInvitation } from './schema.js'
 
-export type NewGuest = Pick<NewInvitation, 'email' | 'firstName' | 'lastName'>
+export type NewGuest = Pick<NewInvitation, 'email' | 'firstName' | 'lastName' | 'phone'>
 
 export interface InvitationWithEvent {
   invitation: Invitation
@@ -11,7 +11,7 @@ export interface InvitationWithEvent {
 
 /** What a guest's answer may change. */
 export type InvitationAnswer = Pick<Invitation, 'status' | 'respondedAt'> &
-  Partial<Pick<Invitation, 'firstName' | 'lastName'>>
+  Partial<Pick<Invitation, 'firstName' | 'lastName' | 'phone' | 'userId'>>
 
 /** What `answerInvitationByToken` shows its `decide` callback. */
 export interface InvitationState extends InvitationWithEvent {

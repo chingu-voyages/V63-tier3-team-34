@@ -1,5 +1,5 @@
 import { Router } from 'express'
-import { requireAuth } from '../middleware/require-auth.js'
+import { readSessionToken, requireAuth } from '../middleware/require-auth.js'
 import { eventIdParamsSchema } from '../schemas/events-schema.js'
 import {
   answerInvitationSchema,
@@ -7,6 +7,7 @@ import {
   invitationTokenParamsSchema,
   inviteGuestsSchema,
 } from '../schemas/invitations-schema.js'
+import * as authService from '../services/auth-service.js'
 import * as invitationsService from '../services/invitations-service.js'
 
 /**
@@ -37,8 +38,8 @@ eventInvitationsRouter.delete('/:invitationId', async (req, res) => {
 })
 
 /**
- * The guest's side, mounted at /api/invitations. No login: the token in the URL comes from the
- * guest's personal link and is what identifies them.
+ * The guest's side, mounted at /api/invitations. No login needed: the token in the URL comes
+ * from the guest's personal link and is what identifies them.
  */
 export const invitationsRouter = Router()
 
@@ -50,5 +51,8 @@ invitationsRouter.get('/:token', async (req, res) => {
 invitationsRouter.patch('/:token', async (req, res) => {
   const { token } = invitationTokenParamsSchema.parse(req.params)
   const input = answerInvitationSchema.parse(req.body)
-  res.json(await invitationsService.answerInvitation(token, input))
+  // Signing in is optional here. A guest who is signed in gets the invitation attached to
+  // their account; viewing the invitation (the GET above) never does that.
+  const user = await authService.getUserBySessionToken(readSessionToken(req))
+  res.json(await invitationsService.answerInvitation(token, input, user?.id))
 })
