@@ -9,8 +9,11 @@ const config = vi.hoisted(() => ({
   nodeEnv: 'test',
   databaseUrl: 'postgresql://postgres:postgres@localhost:5432/app',
   seedSampleData: false,
+  gcsBucket: '',
+  uploadsDir: '/tmp/uploads-not-used-by-these-tests',
   oauth: {
     github: { clientId: 'gh-id', clientSecret: 'gh-secret' },
+    google: { clientId: 'google-id', clientSecret: 'google-secret' },
   },
 }))
 
@@ -48,7 +51,7 @@ const sha256 = (value: string) => createHash('sha256').update(value).digest('hex
 const cookiesOf = (res: request.Response): string[] =>
   ([] as string[]).concat(res.headers['set-cookie'] ?? [])
 
-/** Stands in for GitHub: answers each URL with the JSON registered for it. */
+/** Stands in for the login provider: answers each URL with the JSON registered for it. */
 function stubProvider(responses: Record<string, unknown>) {
   const fetchMock = vi.fn(async (url: string | URL) => {
     const body = responses[String(url)]
@@ -73,6 +76,19 @@ const githubResponses = {
   ],
 }
 
+const googleResponses = {
+  'https://oauth2.googleapis.com/token': { access_token: 'google-token' },
+  'https://openidconnect.googleapis.com/v1/userinfo': {
+    sub: '110169484474386276334',
+    email: 'Ada@Example.com',
+    email_verified: true,
+    name: 'Ada King Lovelace',
+    given_name: 'Ada',
+    family_name: 'Lovelace',
+    picture: 'https://photos.example.com/ada.png',
+  },
+}
+
 /** Starts a login and returns the agent holding the state cookie, plus the state itself. */
 async function startLogin(provider: string, query = '') {
   const agent = request.agent(app)
@@ -88,6 +104,7 @@ beforeEach(() => {
   vi.mocked(deleteSession).mockReset()
   vi.mocked(seedSampleEventsFor).mockReset().mockResolvedValue(0)
   config.oauth.github = { clientId: 'gh-id', clientSecret: 'gh-secret' }
+  config.oauth.google = { clientId: 'google-id', clientSecret: 'google-secret' }
   config.seedSampleData = false
   vi.spyOn(console, 'error').mockImplementation(() => {})
   vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -181,10 +198,33 @@ describe('GET /api/auth/:provider', () => {
     expect(cookiesOf(res)).toEqual([])
   })
 
+  it('redirects to the Google consent page with the basic sign-in scopes', async () => {
+    const { res, authorizeUrl, state } = await startLogin('google')
+    expect(res.status).toBe(302)
+    expect(authorizeUrl.origin + authorizeUrl.pathname).toBe(
+      'https://accounts.google.com/o/oauth2/v2/auth',
+    )
+    expect(Object.fromEntries(authorizeUrl.searchParams)).toEqual({
+      client_id: 'google-id',
+      redirect_uri: 'http://localhost:5173/api/auth/google/callback',
+      response_type: 'code',
+      scope: 'openid email profile',
+      state,
+    })
+  })
+
+  it('keeps Google switched off while only GitHub has credentials', async () => {
+    config.oauth.google = { clientId: '', clientSecret: '' }
+    const google = await request(app).get('/api/auth/google')
+    expect(google.headers.location).toBe('http://localhost:5173/?authError=not_configured')
+    const github = await request(app).get('/api/auth/github')
+    expect(github.headers.location).toContain('https://github.com/login/oauth/authorize')
+  })
+
   it('rejects a provider that is not supported', async () => {
-    const res = await request(app).get('/api/auth/google')
+    const res = await request(app).get('/api/auth/facebook')
     expect(res.status).toBe(400)
-    expect(res.body.details).toEqual(['provider must be one of github'])
+    expect(res.body.details).toEqual(['provider must be one of github, google'])
   })
 })
 
@@ -287,6 +327,77 @@ describe('GET /api/auth/:provider/callback', () => {
     })
     const { agent, state } = await startLogin('github')
     const res = await agent.get(`/api/auth/github/callback?code=abc&state=${state}`)
+    expect(res.headers.location).toBe('http://localhost:5173/?authError=email_unverified')
+    expect(findOrCreateUserByOAuthIdentity).not.toHaveBeenCalled()
+    expect(createSession).not.toHaveBeenCalled()
+  })
+
+  it('logs in with Google: exchanges the code and passes on the verified identity', async () => {
+    const fetchMock = stubProvider(googleResponses)
+    const { agent, state } = await startLogin('google', '?returnTo=/eventdashboard')
+
+    const res = await agent.get(`/api/auth/google/callback?code=abc&state=${state}`)
+    expect(res.status).toBe(302)
+    expect(res.headers.location).toBe('http://localhost:5173/eventdashboard')
+
+    const [tokenUrl, tokenRequest] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(tokenUrl).toBe('https://oauth2.googleapis.com/token')
+    expect(Object.fromEntries(tokenRequest.body as URLSearchParams)).toEqual({
+      client_id: 'google-id',
+      client_secret: 'google-secret',
+      code: 'abc',
+      redirect_uri: 'http://localhost:5173/api/auth/google/callback',
+      grant_type: 'authorization_code',
+    })
+
+    expect(findOrCreateUserByOAuthIdentity).toHaveBeenCalledWith({
+      provider: 'google',
+      providerAccountId: '110169484474386276334',
+      profile: {
+        email: 'ada@example.com',
+        firstName: 'Ada',
+        lastName: 'Lovelace',
+        avatarUrl: 'https://photos.example.com/ada.png',
+      },
+    })
+    expect(cookiesOf(res).some((cookie) => cookie.startsWith('session='))).toBe(true)
+  })
+
+  it('falls back to the full name, then the email, when Google sends no given name', async () => {
+    const userinfo = 'https://openidconnect.googleapis.com/v1/userinfo'
+    const base = { sub: '1', email: 'ada@example.com', email_verified: true }
+
+    stubProvider({ ...googleResponses, [userinfo]: { ...base, name: 'Ada King Lovelace' } })
+    let login = await startLogin('google')
+    await login.agent.get(`/api/auth/google/callback?code=abc&state=${login.state}`)
+    expect(vi.mocked(findOrCreateUserByOAuthIdentity).mock.calls[0]![0].profile).toEqual({
+      email: 'ada@example.com',
+      firstName: 'Ada',
+      lastName: 'King Lovelace',
+      avatarUrl: null,
+    })
+
+    stubProvider({ ...googleResponses, [userinfo]: base })
+    login = await startLogin('google')
+    await login.agent.get(`/api/auth/google/callback?code=abc&state=${login.state}`)
+    expect(vi.mocked(findOrCreateUserByOAuthIdentity).mock.calls[1]![0].profile).toEqual({
+      email: 'ada@example.com',
+      firstName: 'ada',
+      lastName: '',
+      avatarUrl: null,
+    })
+  })
+
+  it.each([
+    ['an unverified email', { email: 'ada@example.com', email_verified: false }],
+    ['no email', {}],
+  ])('refuses a Google account with %s', async (_name, emailFields) => {
+    stubProvider({
+      ...googleResponses,
+      'https://openidconnect.googleapis.com/v1/userinfo': { sub: '1', name: 'Ada', ...emailFields },
+    })
+    const { agent, state } = await startLogin('google')
+    const res = await agent.get(`/api/auth/google/callback?code=abc&state=${state}`)
     expect(res.headers.location).toBe('http://localhost:5173/?authError=email_unverified')
     expect(findOrCreateUserByOAuthIdentity).not.toHaveBeenCalled()
     expect(createSession).not.toHaveBeenCalled()

@@ -17,7 +17,7 @@ const STATE_COOKIE = 'oauth_state'
 const STATE_TTL_MS = 10 * 60 * 1000
 
 // The browser only ever talks to the client origin, which forwards /api to this server. So that
-// is where cookies live and where GitHub must send the browser back to.
+// is where cookies live and where the login provider must send the browser back to.
 const baseCookie: CookieOptions = {
   httpOnly: true,
   sameSite: 'lax',

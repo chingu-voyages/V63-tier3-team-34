@@ -7,6 +7,7 @@ import type {
   ListEventsQuery,
   UpdateEventInput,
 } from '../schemas/events-schema.js'
+import { removeEventImage } from './uploads-service.js'
 
 export interface EventList {
   events: Event[]
@@ -121,11 +122,14 @@ export async function updateEvent(
   const event = await eventsRepo.updateEvent(id, input)
   // Deleted between the read above and the update.
   if (!event) throw eventNotFound()
+  // The picture was replaced or taken off: the uploaded file of the old one is not shown any more.
+  if (event.imageUrl !== existing.imageUrl) await removeEventImage(existing.imageUrl, userId)
   return event
 }
 
 export async function deleteEvent(id: string, userId: string): Promise<void> {
-  await getEventForHost(id, userId)
+  const existing = await getEventForHost(id, userId)
   const deleted = await eventsRepo.deleteEvent(id)
   if (!deleted) throw eventNotFound()
+  await removeEventImage(existing.imageUrl, userId)
 }

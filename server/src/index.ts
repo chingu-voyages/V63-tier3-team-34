@@ -15,6 +15,12 @@ if (config.seedSampleData) {
   }
 }
 
+if (config.nodeEnv === 'production' && !config.gcsBucket) {
+  console.warn(
+    'GCS_BUCKET is not set: uploaded images are kept on the disk of this server and are lost when it is replaced.',
+  )
+}
+
 app.listen(config.port, () => {
   console.log(`Server listening on http://localhost:${config.port} (${config.nodeEnv})`)
 })

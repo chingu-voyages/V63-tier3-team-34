@@ -3,11 +3,13 @@ import {
   ApiError,
   createEvent,
   deleteEvent,
+  eventImageProblem,
   eventStatus,
   fetchEvent,
   fetchMyEvents,
   toDashboardEvent,
   updateEvent,
+  uploadEventImage,
   type ApiEvent,
 } from './events'
 
@@ -259,5 +261,76 @@ describe('createEvent, updateEvent and deleteEvent', () => {
       expect(error).toBeInstanceOf(ApiError)
       expect(error).toMatchObject({ status, messages })
     }
+  })
+})
+
+describe('eventImageProblem', () => {
+  const MB = 1024 * 1024
+
+  it.each(['image/jpeg', 'image/png', 'image/webp', 'image/avif'])('accepts %s', (type) => {
+    expect(eventImageProblem({ type, size: 5 * MB })).toBeNull()
+  })
+
+  it.each(['image/gif', 'image/svg+xml', 'image/heic', 'application/pdf', ''])(
+    'refuses the type "%s"',
+    (type) => {
+      expect(eventImageProblem({ type, size: 1000 })).toBe(
+        'Choose a JPEG, PNG, WebP or AVIF image.',
+      )
+    },
+  )
+
+  it('refuses a file over 5 MB', () => {
+    expect(eventImageProblem({ type: 'image/png', size: 5 * MB + 1 })).toBe(
+      'Choose an image of 5 MB or smaller.',
+    )
+  })
+})
+
+describe('uploadEventImage', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  const file = new File(['image bytes'], 'gala.png', { type: 'image/png' })
+  const stub = (response: () => Response) => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => response())
+    vi.stubGlobal('fetch', fetchMock)
+    return fetchMock
+  }
+
+  it('posts the file itself, with its type, and returns the URL of the stored image', async () => {
+    const url = 'https://storage.googleapis.com/bucket/events/user/image.png'
+    const fetchMock = stub(() => Response.json({ url }, { status: 201 }))
+    expect(await uploadEventImage(file)).toBe(url)
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith('/api/uploads', {
+      method: 'POST',
+      headers: { 'Content-Type': 'image/png' },
+      body: file,
+    })
+  })
+
+  it.each([
+    [
+      'the reason the server gives',
+      () => Response.json({ error: 'The image must be 5 MB or smaller' }, { status: 413 }),
+      413,
+      ['The image must be 5 MB or smaller'],
+    ],
+    [
+      'a request to sign in again when the session has ended',
+      () => Response.json({ error: 'Authentication required' }, { status: 401 }),
+      401,
+      ['You are signed out. Sign in again, then retry.'],
+    ],
+    [
+      'the status when a proxy in between refuses the file',
+      () => new Response('<html>Request Entity Too Large</html>', { status: 413 }),
+      413,
+      ['The server answered with an error (413).'],
+    ],
+  ])('rejects with %s', async (_name, response, status, messages) => {
+    stub(response)
+    const error = await uploadEventImage(file).catch((err: unknown) => err)
+    expect(error).toBeInstanceOf(ApiError)
+    expect(error).toMatchObject({ status, messages })
   })
 })

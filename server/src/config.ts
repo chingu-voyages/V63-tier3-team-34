@@ -1,4 +1,5 @@
 import 'dotenv/config'
+import path from 'node:path'
 
 const port = Number(process.env.PORT ?? 3000)
 const nodeEnv = process.env.NODE_ENV ?? 'development'
@@ -13,11 +14,19 @@ export const config = {
   seedSampleData: process.env.SEED_SAMPLE_DATA
     ? process.env.SEED_SAMPLE_DATA === 'true'
     : nodeEnv === 'development',
+  // Where uploaded event images are kept (storage/index.ts): in this Google Cloud Storage bucket,
+  // or, when no bucket is named, as files in `uploadsDir` on this machine.
+  gcsBucket: process.env.GCS_BUCKET || '',
+  uploadsDir: path.resolve(process.env.UPLOADS_DIR || 'uploads'),
   // A provider with no client id/secret is switched off; the server still starts without them.
   oauth: {
     github: {
       clientId: process.env.GITHUB_CLIENT_ID ?? '',
       clientSecret: process.env.GITHUB_CLIENT_SECRET ?? '',
+    },
+    google: {
+      clientId: process.env.GOOGLE_CLIENT_ID ?? '',
+      clientSecret: process.env.GOOGLE_CLIENT_SECRET ?? '',
     },
   },
 } as const

@@ -29,6 +29,8 @@ services:
       # that a server/.env (read by the dev container) is not overridden by an empty string.
       GITHUB_CLIENT_ID:
       GITHUB_CLIENT_SECRET:
+      GOOGLE_CLIENT_ID:
+      GOOGLE_CLIENT_SECRET:
       SEED_SAMPLE_DATA:
     ports:
       - '${SERVER_PORT:-3000}:3000'
@@ -39,6 +41,9 @@ services:
   client:
     build:
       context: ./client
+      args:
+        # Baked into the bundle at build time; read from the root .env.
+        VITE_GEOAPIFY_API_KEY: ${VITE_GEOAPIFY_API_KEY:-}
     restart: unless-stopped
     ports:
       - '${CLIENT_PORT:-8080}:80'

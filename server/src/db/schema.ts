@@ -14,8 +14,8 @@ import {
 /** 22 URL-safe characters that cannot be guessed. Used for links that work without a login. */
 export const generateToken = (): string => randomBytes(16).toString('base64url')
 
-// GitHub only for now. A second provider is a new entry here and in auth/oauth-providers.ts.
-export const oauthProviders = ['github'] as const
+// Another provider is a new entry here, in config.ts and in auth/oauth-providers.ts.
+export const oauthProviders = ['github', 'google'] as const
 export type OAuthProvider = (typeof oauthProviders)[number]
 
 export const users = pgTable('users', {
@@ -69,7 +69,8 @@ export const events = pgTable('events', {
   startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
   endsAt: timestamp('ends_at', { withTimezone: true }),
   eventType: text('event_type'),
-  // A link to an image hosted elsewhere; the server does not store image files.
+  // The URL of the event's picture: an uploaded image (services/uploads-service.ts) or a link to
+  // one hosted elsewhere. The image file itself is never in the database.
   imageUrl: text('image_url'),
   maxGuests: integer('max_guests'),
   admissionPrice: numeric('admission_price', { precision: 10, scale: 2, mode: 'number' }),

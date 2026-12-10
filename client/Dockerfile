@@ -5,13 +5,24 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 
+# Vite inlines VITE_* values into the bundle at build time, so the key has to be passed
+# here (docker compose and the deploy job do it with --build-arg). Without it the image
+# still builds; only the location autocomplete on the event form is off.
+ARG VITE_GEOAPIFY_API_KEY
+ENV VITE_GEOAPIFY_API_KEY=$VITE_GEOAPIFY_API_KEY
+
 COPY . .
 RUN npm run build
 
 # ---- Runtime stage ----
 FROM nginx:1.27-alpine AS runtime
 
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+# Read by nginx.conf.template at container start. API_UPSTREAM is the docker-compose
+# default; override it wherever the server has another address.
+ENV API_UPSTREAM=http://server:3000 \
+    NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
+
+COPY nginx.conf.template /etc/nginx/templates/default.conf.template
 COPY --from=build /app/dist /usr/share/nginx/html
 
 EXPOSE 80

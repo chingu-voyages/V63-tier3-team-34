@@ -14,8 +14,9 @@ import {
   // Upload,
 } from 'lucide-react'
 
-import { ApiError } from '@/lib/events'
+import { ApiError, EVENT_IMAGE_TYPES, eventImageProblem, uploadEventImage } from '@/lib/events'
 import { exampleUsers } from './exampleUsers'
+import { loadDraftImage, type EventDraft } from './eventDraft'
 
 export interface EventData {
   id?: string
@@ -25,7 +26,7 @@ export interface EventData {
   time: string
   location: string
   eventType: string
-  /** A link to the event's picture: the API stores links, not image files. */
+  /** The URL of the event's picture, as the API stores it. `''` when it has none. */
   image?: string
   /** `null` when left empty. */
   maxGuests?: number | null
@@ -42,10 +43,22 @@ export interface EventData {
 interface CreateEditEventProps {
   initialEvent?: EventData
   /**
+   * A new event that was filled in before, by a visitor who then had to sign in (`eventDraft.ts`).
+   * The form opens on its last step with everything in place, ready to be saved.
+   */
+  draft?: EventDraft
+  /**
+   * The visitor is not signed in ("Try Demo"). Uploading needs an account, so the picture that
+   * was picked is not uploaded: it is handed to `onSave` as a file.
+   */
+  signedOut?: boolean
+  /**
    * Saves the event. While the promise is pending the form shows that it is saving; when it
    * rejects, the form stays open and shows why (the messages of an `ApiError`).
+   *
+   * `image` is a picked picture that was not uploaded, which only happens with `signedOut`.
    */
-  onSave: (event: EventData) => Promise<void>
+  onSave: (event: EventData, image: File | null) => Promise<void>
   onCancel: () => void
 }
 
@@ -86,39 +99,56 @@ const defaultEvent: EventData = {
   image: '',
 }
 
-export default function CreateEvent({ initialEvent, onSave, onCancel }: CreateEditEventProps) {
-  const [activeTab, setActiveTab] = useState<Tab>('details')
-  const [event, setEvent] = useState<EventData>(initialEvent || defaultEvent)
+export default function CreateEvent({
+  initialEvent,
+  draft,
+  signedOut = false,
+  onSave,
+  onCancel,
+}: CreateEditEventProps) {
+  // What the form starts with: the event being edited, or the new one that was filled in before.
+  const initial = initialEvent ?? draft?.event
+  // A draft was walked through to the last step already, so that is where it opens.
+  const [activeTab, setActiveTab] = useState<Tab>(draft ? 'settings' : 'details')
+  const [event, setEvent] = useState<EventData>(initial || defaultEvent)
 
   // Number inputs hold text; '' is an empty field.
   const [maxGuests, setMaxGuests] = useState(
-    initialEvent?.maxGuests != null ? String(initialEvent.maxGuests) : '',
+    initial?.maxGuests != null ? String(initial.maxGuests) : '',
   )
   const [admissionPrice, setAdmissionPrice] = useState(
-    initialEvent?.admissionPrice != null ? String(initialEvent.admissionPrice) : '',
+    initial?.admissionPrice != null ? String(initial.admissionPrice) : '',
   )
-  const [isPublic, setIsPublic] = useState(initialEvent?.isPublic ?? true)
-  const [rsvpEnabled, setRsvpEnabled] = useState(initialEvent?.rsvpEnabled ?? true)
+  const [isPublic, setIsPublic] = useState(initial?.isPublic ?? true)
+  const [rsvpEnabled, setRsvpEnabled] = useState(initial?.rsvpEnabled ?? true)
   const [saving, setSaving] = useState(false)
   const [saveErrors, setSaveErrors] = useState<string[]>([])
-  // Whether the image link could be shown; a link that does not load falls back to the icon.
+  // A picture the user picked that is not on the server yet: it is uploaded when the form is
+  // saved, so a form that is cancelled leaves no file behind.
+  const [imageFile, setImageFile] = useState<File | null>(null)
+  // What shows the picked file in the form: an object URL, which only works in this tab.
+  const [imagePreview, setImagePreview] = useState<string | null>(null)
+  // Why the file the user picked was not taken.
+  const [imageError, setImageError] = useState('')
+  // Whether the picture could be shown; one that does not load falls back to the icon.
   const [imageBroken, setImageBroken] = useState(false)
+  // The picture of a draft that the browser did not keep, and that has to be picked again.
+  const [draftImageLost, setDraftImageLost] = useState(draft?.image === 'lost')
   const [citySuggestions, setCitySuggestions] = useState<CitySuggestion[]>([])
   const [isSearching, setIsSearching] = useState(false)
-  const [locationSelected, setLocationSelected] = useState(Boolean(initialEvent?.location))
+  const [locationSelected, setLocationSelected] = useState(Boolean(initial?.location))
   const [locationError, setLocationError] = useState('')
-  const [invitedGuests, setInvitedGuests] = useState<InvitedGuest[]>(
-    initialEvent?.invitedGuests ?? [],
-  )
+  const [invitedGuests, setInvitedGuests] = useState<InvitedGuest[]>(initial?.invitedGuests ?? [])
   const [guestSearch, setGuestSearch] = useState('')
   const [invitedSearch, setInvitedSearch] = useState('')
 
   const [selectedCoordinates, setSelectedCoordinates] = useState<{
     lat: number
     lon: number
-  } | null>(null)
+  } | null>(draft?.event.coordinates ?? null)
 
   const formRef = useRef<HTMLFormElement>(null)
+  const imageInputRef = useRef<HTMLInputElement>(null)
 
   const isEditing = Boolean(initialEvent)
 
@@ -187,11 +217,62 @@ export default function CreateEvent({ initialEvent, onSave, onCancel }: CreateEd
     }
   }, [event.location, locationSelected])
 
+  // An object URL keeps its file in memory until it is released: do that when the preview is
+  // replaced or removed, and when the form closes.
+  useEffect(() => {
+    if (!imagePreview) return
+    return () => URL.revokeObjectURL(imagePreview)
+  }, [imagePreview])
+
+  // The picture of a draft is stored apart from its other values and arrives a moment later.
+  useEffect(() => {
+    if (draft?.image !== 'kept') return
+    let cancelled = false
+    void loadDraftImage().then((file) => {
+      if (cancelled) return
+      if (!file) {
+        setDraftImageLost(true)
+        return
+      }
+      setImageFile(file)
+      setImagePreview(URL.createObjectURL(file))
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [draft])
+
   const updateField = (field: keyof EventData, value: string) => {
     setEvent((prev) => ({
       ...prev,
       [field]: value,
     }))
+  }
+
+  const chooseImage = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    // Emptied so that picking the same file again, after removing it, is still a change.
+    e.target.value = ''
+    if (!file) return
+
+    const problem = eventImageProblem(file)
+    if (problem) {
+      setImageError(problem)
+      return
+    }
+    setImageError('')
+    setImageBroken(false)
+    setDraftImageLost(false)
+    setImageFile(file)
+    setImagePreview(URL.createObjectURL(file))
+  }
+
+  const removeImage = () => {
+    setImageFile(null)
+    setImagePreview(null)
+    setImageError('')
+    setImageBroken(false)
+    updateField('image', '')
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -211,15 +292,27 @@ export default function CreateEvent({ initialEvent, onSave, onCancel }: CreateEd
     setSaving(true)
     setSaveErrors([])
     try {
-      await onSave({
-        ...event,
-        maxGuests: maxGuests === '' ? null : Number(maxGuests),
-        admissionPrice: admissionPrice === '' ? null : Number(admissionPrice),
-        isPublic,
-        rsvpEnabled,
-        invitedGuests,
-        coordinates: selectedCoordinates ?? undefined,
-      })
+      let image = event.image ?? ''
+      if (imageFile && !signedOut) {
+        image = await uploadEventImage(imageFile)
+        // Remembered, so that saving again after an error does not upload the file twice.
+        updateField('image', image)
+        setImageFile(null)
+      }
+
+      await onSave(
+        {
+          ...event,
+          image,
+          maxGuests: maxGuests === '' ? null : Number(maxGuests),
+          admissionPrice: admissionPrice === '' ? null : Number(admissionPrice),
+          isPublic,
+          rsvpEnabled,
+          invitedGuests,
+          coordinates: selectedCoordinates ?? undefined,
+        },
+        signedOut ? imageFile : null,
+      )
     } catch (error) {
       setSaveErrors(
         error instanceof ApiError
@@ -230,6 +323,9 @@ export default function CreateEvent({ initialEvent, onSave, onCancel }: CreateEd
       setSaving(false)
     }
   }
+
+  // The file that was just picked, or else the picture the event already has.
+  const shownImage = imagePreview ?? event.image
 
   const tabs = [
     { id: 'details' as Tab, label: 'Event Details', icon: CalendarDays },
@@ -315,6 +411,22 @@ export default function CreateEvent({ initialEvent, onSave, onCancel }: CreateEd
             </button>
           ))}
         </div>
+
+        {/* A form that was filled in before signing in */}
+        {draft && (
+          <div
+            role="status"
+            className="mx-6 mt-4 rounded-lg border border-indigo-100 bg-indigo-50 px-4 py-3 text-xs text-indigo-900"
+          >
+            <p className="font-semibold">Your event is right where you left it.</p>
+
+            <p className="mt-1">
+              Check it over, then press Save Event.
+              {draftImageLost &&
+                ' Its picture could not be kept: choose it again under Event Details.'}
+            </p>
+          </div>
+        )}
 
         <form ref={formRef} onSubmit={handleSubmit}>
           {/* Event Details */}
@@ -520,13 +632,26 @@ export default function CreateEvent({ initialEvent, onSave, onCancel }: CreateEd
                 </div>
               </div>
 
-              {/* Image: a link, because the API stores links and has no file upload */}
+              {/* Image: picked here, uploaded when the form is saved */}
               <div className="flex flex-col pt-1">
-                <div className="flex min-h-[190px] w-full flex-col items-center justify-center overflow-hidden rounded-xl border border-indigo-100 bg-indigo-50/70">
-                  {event.image && !imageBroken ? (
+                <input
+                  ref={imageInputRef}
+                  id="event-image-file"
+                  type="file"
+                  accept={EVENT_IMAGE_TYPES.join(',')}
+                  onChange={chooseImage}
+                  aria-describedby="event-image-hint"
+                  className="peer sr-only"
+                />
+
+                <label
+                  htmlFor="event-image-file"
+                  className="flex min-h-[190px] w-full cursor-pointer flex-col items-center justify-center overflow-hidden rounded-xl border border-dashed border-indigo-200 bg-indigo-50/70 transition hover:border-indigo-400 hover:bg-indigo-50 peer-focus-visible:border-indigo-500 peer-focus-visible:ring-2 peer-focus-visible:ring-indigo-100"
+                >
+                  {shownImage && !imageBroken ? (
                     <img
-                      src={event.image}
-                      alt="Event preview"
+                      src={shownImage}
+                      alt="Event image preview"
                       onError={() => setImageBroken(true)}
                       className="h-full min-h-[190px] w-full object-cover"
                     />
@@ -535,31 +660,44 @@ export default function CreateEvent({ initialEvent, onSave, onCancel }: CreateEd
                       <ImagePlus size={34} strokeWidth={1.5} className="mb-3 text-indigo-500" />
 
                       <span className="px-3 text-center text-xs font-semibold text-slate-700">
-                        {event.image ? 'This link does not show an image' : 'No event image yet'}
+                        {shownImage ? 'This image cannot be shown' : 'Upload an event image'}
+                      </span>
+
+                      <span className="mt-1 px-3 text-center text-[10px] text-slate-500">
+                        {shownImage ? 'Click to choose another' : 'Click to choose a file'}
                       </span>
                     </>
                   )}
-                </div>
-
-                <label className={`${labelClass} mt-3`} htmlFor="event-image-link">
-                  Image link
                 </label>
 
-                <input
-                  id="event-image-link"
-                  type="url"
-                  maxLength={2048}
-                  placeholder="https://..."
-                  value={event.image ?? ''}
-                  onChange={(e) => {
-                    updateField('image', e.target.value)
-                    setImageBroken(false)
-                  }}
-                  className={inputClass}
-                />
+                {shownImage && (
+                  <div className="mt-2 flex justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => imageInputRef.current?.click()}
+                      className="rounded-lg border border-slate-300 px-3 py-1.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-50"
+                    >
+                      Change
+                    </button>
 
-                <p className="mt-2 text-center text-[10px] text-slate-400">
-                  Paste a link to an image that is already online.
+                    <button
+                      type="button"
+                      onClick={removeImage}
+                      className="rounded-lg border border-slate-300 px-3 py-1.5 text-[11px] font-semibold text-slate-700 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                )}
+
+                {imageError && (
+                  <p role="alert" className="mt-2 text-center text-xs text-red-500">
+                    {imageError}
+                  </p>
+                )}
+
+                <p id="event-image-hint" className="mt-2 text-center text-[10px] text-slate-400">
+                  JPEG, PNG, WebP or AVIF, up to 5 MB.
                 </p>
               </div>
             </div>

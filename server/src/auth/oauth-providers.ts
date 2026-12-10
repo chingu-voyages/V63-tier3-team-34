@@ -87,6 +87,43 @@ const definitions: Record<OAuthProvider, ProviderDefinition> = {
       }
     },
   },
+  google: {
+    authorizeUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
+    tokenUrl: 'https://oauth2.googleapis.com/token',
+    // The basic sign-in scopes, which need no verification of the app by Google.
+    scope: 'openid email profile',
+    async fetchIdentity(accessToken) {
+      const user = (await getJson(
+        'https://openidconnect.googleapis.com/v1/userinfo',
+        accessToken,
+      )) as {
+        sub: string
+        email?: string
+        email_verified?: boolean
+        name?: string
+        given_name?: string
+        family_name?: string
+        picture?: string
+      }
+
+      if (!user.email || user.email_verified !== true) {
+        throw new OAuthError('email_unverified', 'Google account has no verified email')
+      }
+
+      // Google usually sends the two parts of the name; fall back to the full name, then to
+      // the part of the email before the @, so the first name is never empty.
+      const fromFullName = splitName(user.name ?? '')
+      return {
+        providerAccountId: user.sub,
+        profile: {
+          email: user.email.toLowerCase(),
+          firstName: user.given_name || fromFullName.firstName || user.email.split('@')[0]!,
+          lastName: user.given_name ? (user.family_name ?? '') : fromFullName.lastName,
+          avatarUrl: user.picture ?? null,
+        },
+      }
+    },
+  },
 }
 
 function credentials(provider: OAuthProvider): { clientId: string; clientSecret: string } {
@@ -140,7 +177,8 @@ export async function fetchOAuthIdentity(
       grant_type: 'authorization_code',
     }),
   })
-  // GitHub reports a bad code as a 200 with an `error` field, so check the body, not the status.
+  // GitHub reports a bad code as a 200 with an `error` field (Google as a 400 with one), so
+  // check the body, not the status.
   const token = (await response.json().catch(() => null)) as {
     access_token?: string
     error?: string
