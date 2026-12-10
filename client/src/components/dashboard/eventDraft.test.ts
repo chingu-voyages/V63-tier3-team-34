@@ -21,7 +21,9 @@ const event: EventData = {
   admissionPrice: 12.5,
   isPublic: false,
   rsvpEnabled: true,
-  invitedGuests: [{ id: 1, firstName: 'Grace', lastName: 'Hopper', email: 'grace@example.com' }],
+  invitedGuests: [
+    { firstName: 'Grace', lastName: 'Hopper', email: 'grace@example.com', phone: '555 0100' },
+  ],
   coordinates: { lat: 25.76, lon: -80.19 },
 }
 

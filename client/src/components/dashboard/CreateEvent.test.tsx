@@ -1,7 +1,7 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, uploadEventImage } from '@/lib/events'
-import CreateEvent, { type EventData } from './CreateEvent'
+import CreateEvent, { type EventData, type InvitedGuest } from './CreateEvent'
 import { loadDraftImage } from './eventDraft'
 
 vi.mock('@/lib/events', async (importOriginal) => ({
@@ -244,7 +244,9 @@ describe('the event form of a draft that was filled in before signing in', () =>
     id: undefined,
     isPublic: false,
     rsvpEnabled: true,
-    invitedGuests: [{ id: 7, firstName: 'Grace', lastName: 'Hopper', email: 'grace@example.com' }],
+    invitedGuests: [
+      { firstName: 'Grace', lastName: 'Hopper', email: 'grace@example.com', phone: '' },
+    ],
     coordinates: { lat: 25.76, lon: -80.19 },
   }
   const value = (element: Element) => (element as HTMLInputElement).value
@@ -336,5 +338,157 @@ describe('the event form of a draft that was filled in before signing in', () =>
     fireEvent.click(screen.getByRole('button', { name: 'Previous' }))
     pick(container.querySelector('input[type="file"]')!, png)
     expect(screen.getByRole('status').textContent).not.toContain('picture')
+  })
+})
+
+describe('the guests of a new event', () => {
+  // A draft is the short way to a new event whose required fields are all filled in.
+  const newEvent: EventData = { ...event, id: undefined, invitedGuests: [] }
+
+  function renderNew(props: Partial<React.ComponentProps<typeof CreateEvent>> = {}) {
+    const onSave = vi.fn(async (_event: EventData, _image: File | null) => {})
+    render(
+      <CreateEvent
+        draft={{ event: newEvent, image: 'none' }}
+        onSave={onSave}
+        onCancel={vi.fn()}
+        {...props}
+      />,
+    )
+    // The draft opens on the last step; the guests are one step back.
+    fireEvent.click(screen.getByRole('button', { name: 'Previous' }))
+    return { onSave }
+  }
+
+  const invite = (guest: { first?: string; last?: string; email: string; phone?: string }) => {
+    fireEvent.click(screen.getByRole('button', { name: 'Invite guest' }))
+    const dialog = screen.getByRole('dialog', { name: 'Invite a guest' })
+    const type = (label: string | RegExp, value: string) =>
+      fireEvent.change(within(dialog).getByLabelText(label), { target: { value } })
+    type('First name', guest.first ?? '')
+    type('Last name', guest.last ?? '')
+    type('Email', guest.email)
+    type(/Phone number/, guest.phone ?? '')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add guest' }))
+  }
+
+  it('are added one at a time in a dialog, without saving the event', async () => {
+    const { onSave } = renderNew()
+    expect(screen.getByText('No guests invited yet.')).toBeTruthy()
+    expect(screen.queryByPlaceholderText('Search first or last name...')).toBeNull()
+
+    invite({ first: 'Grace', last: 'Hopper', email: 'Grace@example.com', phone: '555 0100' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByText('Grace Hopper')).toBeTruthy()
+    expect(screen.getByText('grace@example.com · 555 0100')).toBeTruthy()
+    expect(screen.getByText('1 to invite')).toBeTruthy()
+    expect(onSave).not.toHaveBeenCalled()
+  })
+
+  it('go out with the event when it is saved', async () => {
+    const { onSave } = renderNew()
+    invite({ first: 'Grace', email: 'grace@example.com' })
+    await screen.findByText('1 to invite')
+    invite({ email: 'alan@example.com' })
+    await screen.findByText('2 to invite')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(screen.getByText('Saving the event emails an invitation to 2 guests.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Save Event' }))
+
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
+    expect(onSave.mock.calls[0]![0].invitedGuests).toEqual([
+      { firstName: 'Grace', lastName: '', email: 'grace@example.com', phone: '' },
+      { firstName: '', lastName: '', email: 'alan@example.com', phone: '' },
+    ])
+  })
+
+  it('cannot be on the list twice', async () => {
+    renderNew()
+    invite({ email: 'grace@example.com' })
+    await screen.findByText('1 to invite')
+    invite({ first: 'Grace', email: ' GRACE@example.com' })
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'grace@example.com is already on the list.',
+    )
+    expect(screen.getByText('1 to invite')).toBeTruthy()
+  })
+
+  it('can be taken off the list again', async () => {
+    renderNew()
+    invite({ first: 'Grace', last: 'Hopper', email: 'grace@example.com' })
+    await screen.findByText('1 to invite')
+    invite({ email: 'alan@example.com' })
+    await screen.findByText('2 to invite')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Grace Hopper' }))
+    expect(screen.queryByText('Grace Hopper')).toBeNull()
+    // A guest without a name goes by their email.
+    expect(screen.getByRole('button', { name: 'Remove alan@example.com' })).toBeTruthy()
+    expect(screen.getByText('1 to invite')).toBeTruthy()
+  })
+
+  it('are capped at what the server takes in one go', async () => {
+    const guests = Array.from({ length: 100 }, (_, i) => ({
+      firstName: '',
+      lastName: '',
+      email: `guest${i}@example.com`,
+      phone: '',
+    }))
+    render(
+      <CreateEvent
+        draft={{ event: { ...newEvent, invitedGuests: guests }, image: 'none' }}
+        onSave={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Previous' }))
+    invite({ email: 'one-too-many@example.com' })
+    expect((await screen.findByRole('alert')).textContent).toContain(
+      'You can invite 100 guests with a new event.',
+    )
+    expect(screen.getByText('100 to invite')).toBeTruthy()
+  })
+
+  it('of a draft from before guests had a phone number are kept', async () => {
+    const old = { id: 7, firstName: 'Grace', lastName: 'Hopper', email: 'grace@example.com' }
+    const onSave = vi.fn(async (_event: EventData, _image: File | null) => {})
+    render(
+      <CreateEvent
+        draft={{
+          event: { ...newEvent, invitedGuests: [old as unknown as InvitedGuest] },
+          image: 'none',
+        }}
+        onSave={onSave}
+        onCancel={vi.fn()}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Save Event' }))
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
+    expect(onSave.mock.calls[0]![0].invitedGuests).toEqual([
+      { firstName: 'Grace', lastName: 'Hopper', email: 'grace@example.com', phone: '' },
+    ])
+  })
+
+  it('are told that the emails wait for the sign-in when the visitor is a guest', () => {
+    renderNew({ signedOut: true })
+    expect(
+      screen.getByText(/The invitations are emailed once you have signed in and saved the event\./),
+    ).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(screen.queryByText(/Saving the event emails/)).toBeNull()
+  })
+
+  it('are invited from the page of an event that exists, not from its edit form', async () => {
+    const { onSave } = renderForm()
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(screen.getByText("Guests are invited from the event's page")).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Invite guest' })).toBeNull()
+    expect(screen.queryByText('No guests invited yet.')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
+    expect(onSave.mock.calls[0]![0]).not.toHaveProperty('invitedGuests')
   })
 })

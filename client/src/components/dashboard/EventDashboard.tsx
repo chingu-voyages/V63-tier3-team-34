@@ -23,7 +23,7 @@ import {
 import StatCard from './StatCard'
 import EventCard, { EventCardSkeleton } from './EventCard'
 import CreateEvent from './CreateEvent'
-import type { EventData } from './CreateEvent'
+import type { EventData, InvitedGuest } from './CreateEvent'
 import EventDetails, { EventDetailsSkeleton } from './EventDetails'
 import MyInvitations from './Invitations'
 import type { Event, InvitationResponse } from '../../types/event'
@@ -40,6 +40,7 @@ import {
   type EventList,
   updateEvent,
 } from '@/lib/events'
+import { inviteGuests } from '@/lib/invitations'
 import { toEventForm, toEventInput } from './eventForm'
 import { discardEventDraft, readEventDraft } from './eventDraft'
 import DashboardBanner from './DashboardBanner'
@@ -111,6 +112,8 @@ export default function EventsDashboard({ account }: { account: User }) {
   }
   const [currentPage, setCurrentPage] = useState(1)
   const [showSuccessModal, setShowSuccessModal] = useState(false)
+  // What else there is to say in that modal: what became of the guests of a new event.
+  const [savedNote, setSavedNote] = useState('')
   // The ids of the events this user is invited to. The API cannot list those yet, so there are
   // none and "My Invitations" stays empty.
   const [invitationIds, setInvitationIds] = useState<string[]>([])
@@ -266,8 +269,37 @@ export default function EventsDashboard({ account }: { account: User }) {
     retryLoadingEvents()
   }
 
+  // Invites the guests that were put on the list of a new event, and returns what to tell the
+  // host about it. Never rejects: by now the event is saved, and a failure here must not look
+  // like a failed save, which the form would offer to repeat, creating the event twice.
+  const inviteListedGuests = async (eventId: string, guests: InvitedGuest[]): Promise<string> => {
+    // No request at all for an event without guests.
+    if (guests.length === 0) return ''
+    try {
+      const { invitations } = await inviteGuests(
+        eventId,
+        guests.map((guest) => ({
+          email: guest.email,
+          firstName: guest.firstName || null,
+          lastName: guest.lastName || null,
+          phone: guest.phone || null,
+        })),
+      )
+      const count = (n: number) => (n === 1 ? '1 guest' : `${n} guests`)
+      const notEmailed = invitations.filter((invitation) => !invitation.emailSentAt).length
+      if (notEmailed === 0) {
+        return `${count(invitations.length)} ${invitations.length === 1 ? 'was' : 'were'} emailed an invitation.`
+      }
+      return `${count(invitations.length)} ${invitations.length === 1 ? 'is' : 'are'} invited, but ${notEmailed === invitations.length ? 'the emails' : `${notEmailed} of the emails`} could not be sent. Send them again from the Attendees section of the event.`
+    } catch {
+      return 'The event is saved, but its guests could not be invited. Invite them again from the Attendees section of the event.'
+    }
+  }
+
   const handleCreate = async (form: EventData) => {
     const created = toDashboardEvent(await createEvent(toEventInput(form)))
+    // Before the event's page opens, so that its guest list already has them.
+    setSavedNote(await inviteListedGuests(created.id, form.invitedGuests ?? []))
     // Straight to the new event's page: in the list it sits wherever its date puts it, which
     // can be pages away, and "I saved it, where is it?" should not need a search.
     const opened = detailsOpened + 1
@@ -287,6 +319,7 @@ export default function EventsDashboard({ account }: { account: User }) {
   const handleUpdate = async (form: EventData) => {
     if (!selectedEvent) return
     await updateEvent(selectedEvent.id, toEventInput(form, selectedEvent))
+    setSavedNote('')
     showSavedEvents()
     setShowSuccessModal(true)
   }
@@ -909,6 +942,10 @@ export default function EventsDashboard({ account }: { account: User }) {
               Your event has been saved successfully. You can now view and manage it from your
               dashboard.
             </p>
+
+            {savedNote && (
+              <p className="mt-3 text-sm leading-relaxed font-medium text-slate-700">{savedNote}</p>
+            )}
 
             {/* Action Button */}
             <button

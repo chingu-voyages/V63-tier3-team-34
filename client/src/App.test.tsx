@@ -2,6 +2,7 @@ import { render, screen, fireEvent, within, waitFor } from '@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { eventStatus, type ApiEvent, type EventList } from './lib/events'
+import type { Invitation } from './lib/invitations'
 import { saveEventDraft } from './components/dashboard/eventDraft'
 import { fakeIndexedDB } from './test-indexeddb'
 
@@ -97,7 +98,15 @@ function listEvents(events: ApiEvent[], query: URLSearchParams): EventList {
  */
 const uploadedImageUrl = 'https://storage.example.com/events/ada/launch.png'
 
-function stubServer(user: typeof ada | null, events: ApiEvent[] = []) {
+function stubServer(
+  user: typeof ada | null,
+  events: ApiEvent[] = [],
+  // `emailsFail`: guests are invited but their emails do not go out. `invitingFails`: the
+  // server refuses to invite anyone.
+  { emailsFail = false, invitingFails = false } = {},
+) {
+  // The guests of all events, as the server would keep them.
+  const invitations: Invitation[] = []
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (url === '/api/auth/me') return Response.json({ user })
     if (url.startsWith('/api/events/all?') || url.startsWith('/api/events?')) {
@@ -131,10 +140,32 @@ function stubServer(user: typeof ada | null, events: ApiEvent[] = []) {
       if (!user) return new Response(null, { status: 401 })
       return Response.json(null)
     }
-    // The guest list of an event (host only). Nobody is invited.
+    // The guests of an event (host only): inviting them and listing them.
     if (/^\/api\/events\/[^/]+\/invitations$/.test(url)) {
       if (!user) return new Response(null, { status: 401 })
-      return Response.json({ invitations: [] })
+      const eventId = url.split('/')[3]!
+      if (init?.method === 'POST') {
+        if (invitingFails) return Response.json({ error: 'Internal server error' }, { status: 500 })
+        const { guests } = JSON.parse(init.body as string) as { guests: Partial<Invitation>[] }
+        const created = guests.map((guest, i): Invitation => ({
+          id: `22222222-2222-4222-8222-${String(invitations.length + i + 1).padStart(12, '0')}`,
+          eventId,
+          email: guest.email!,
+          firstName: guest.firstName ?? null,
+          lastName: guest.lastName ?? null,
+          phone: guest.phone ?? null,
+          status: 'pending',
+          token: `token-${invitations.length + i + 1}`,
+          respondedAt: null,
+          userId: null,
+          emailSentAt: emailsFail ? null : '2999-01-01T00:00:00.000Z',
+          createdAt: '2999-01-01T00:00:00.000Z',
+          updatedAt: '2999-01-01T00:00:00.000Z',
+        }))
+        invitations.push(...created)
+        return Response.json({ invitations: created, alreadyInvited: [] }, { status: 201 })
+      }
+      return Response.json({ invitations: invitations.filter((i) => i.eventId === eventId) })
     }
     if (url.startsWith('/api/events/')) {
       const index = events.findIndex((item) => item.id === url.slice('/api/events/'.length))
@@ -504,6 +535,101 @@ describe('App', () => {
     fireEvent.click(screen.getByText('Dashboard'))
     expect(await screen.findByRole('heading', { name: 'Launch Party' })).toBeTruthy()
     expect(screen.getByRole('button', { name: /Total Events/ }).textContent).toBe('1Total Events')
+  })
+
+  /** Fills in the create-event form up to its guests step, with `guests` (emails) on the list. */
+  const startEventWithGuests = async (container: HTMLElement, guests: string[]) => {
+    await screen.findByRole('heading', { name: 'No events yet' })
+    fireEvent.click(screen.getByText('Create Event'))
+    type(field('Enter event title'), 'Launch Party')
+    type(container.querySelector('input[type="date"]')!, '2999-03-04')
+    type(container.querySelector('input[type="time"]')!, '18:30')
+    type(field('Search for a city worldwide...'), 'HQ')
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    type(field('e.g. 50'), '40')
+    type(field('0 for free events'), '0')
+    for (const email of guests) {
+      fireEvent.click(screen.getByRole('button', { name: 'Invite guest' }))
+      const dialog = screen.getByRole('dialog', { name: 'Invite a guest' })
+      type(within(dialog).getByLabelText('Email'), email)
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Add guest' }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    }
+  }
+
+  it('invites the guests of a new event once it is saved, and shows them on its page', async () => {
+    const fetchMock = stubServer(ada, [])
+    window.history.replaceState({}, '', '/eventdashboard')
+    const { container } = render(<App />)
+    await startEventWithGuests(container, ['grace@example.com', 'alan@example.com'])
+
+    // Nothing is sent while the form is being filled in.
+    expect(fetchMock.mock.calls.some(([url]) => url.includes('/invitations'))).toBe(false)
+    expect(screen.getByText('2 to invite')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(screen.getByText('Saving the event emails an invitation to 2 guests.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Save Event' }))
+
+    const saved = await screen.findByRole('dialog', { name: 'Event Saved Successfully!' })
+    expect(within(saved).getByText('2 guests were emailed an invitation.')).toBeTruthy()
+    // The event first, without the guests in it, and then the guests of that event.
+    const posts = fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')
+    expect(posts.map(([url]) => url)).toEqual([
+      '/api/events',
+      '/api/events/11111111-1111-4111-8111-000000000001/invitations',
+    ])
+    expect(JSON.parse(posts[0]![1]!.body as string)).not.toHaveProperty('invitedGuests')
+    expect(JSON.parse(posts[1]![1]!.body as string)).toEqual({
+      guests: [
+        { email: 'grace@example.com', firstName: null, lastName: null, phone: null },
+        { email: 'alan@example.com', firstName: null, lastName: null, phone: null },
+      ],
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    })
+
+    fireEvent.click(within(saved).getByRole('button', { name: 'Continue' }))
+    expect(await screen.findByText('2 Total')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Remove grace@example.com' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Remove alan@example.com' })).toBeTruthy()
+  })
+
+  it('says so when the guests of a new event are invited but could not be emailed', async () => {
+    stubServer(ada, [], { emailsFail: true })
+    window.history.replaceState({}, '', '/eventdashboard')
+    const { container } = render(<App />)
+    await startEventWithGuests(container, ['grace@example.com'])
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save Event' }))
+
+    const saved = await screen.findByRole('dialog', { name: 'Event Saved Successfully!' })
+    expect(
+      within(saved).getByText(
+        '1 guest is invited, but the emails could not be sent. Send them again from the Attendees section of the event.',
+      ),
+    ).toBeTruthy()
+    fireEvent.click(within(saved).getByRole('button', { name: 'Continue' }))
+    expect(await screen.findByText('Email not sent')).toBeTruthy()
+  })
+
+  it('still saves the event, once, when its guests cannot be invited', async () => {
+    const events: ApiEvent[] = []
+    stubServer(ada, events, { invitingFails: true })
+    window.history.replaceState({}, '', '/eventdashboard')
+    const { container } = render(<App />)
+    await startEventWithGuests(container, ['grace@example.com'])
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save Event' }))
+
+    const saved = await screen.findByRole('dialog', { name: 'Event Saved Successfully!' })
+    expect(
+      within(saved).getByText(
+        'The event is saved, but its guests could not be invited. Invite them again from the Attendees section of the event.',
+      ),
+    ).toBeTruthy()
+    // The form is gone, so there is no second Save that would create the event again.
+    expect(screen.queryByText('The event was not saved:')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Save Event' })).toBeNull()
+    expect(events).toHaveLength(1)
   })
 
   it('lists only the events the user created under My Events', async () => {
