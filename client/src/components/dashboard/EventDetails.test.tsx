@@ -1,0 +1,342 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { User } from '@/lib/auth'
+import { ApiError } from '@/lib/events'
+import {
+  fetchEventInvitations,
+  inviteGuests,
+  removeInvitation,
+  resendInvitationEmail,
+  type Invitation,
+} from '@/lib/invitations'
+import EventDetails from './EventDetails'
+
+vi.mock('@/lib/events', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/events')>()),
+  fetchEventRegistrations: vi.fn(async () => []),
+  fetchMyRegistration: vi.fn(async () => null),
+}))
+vi.mock('@/lib/invitations', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/invitations')>()),
+  fetchEventInvitations: vi.fn(),
+  inviteGuests: vi.fn(),
+  removeInvitation: vi.fn(),
+  resendInvitationEmail: vi.fn(),
+}))
+
+const ada: User = {
+  id: '0b9d3f0e-6c1f-4f65-9d0f-3f1f0a3c8a11',
+  email: 'ada@example.com',
+  firstName: 'Ada',
+  lastName: 'Lovelace',
+  avatarUrl: null,
+  createdAt: '2026-11-25T07:08:57.482Z',
+}
+
+const event = {
+  id: 'ba34b75b-bd29-4ed8-944a-31ec5d690cd8',
+  title: 'Annual Holiday Gala',
+  description: 'Dinner, awards and dancing.',
+  date: 'Dec 05, 2999',
+  time: '7:00 PM',
+  location: 'Grand Ballroom',
+  eventType: 'Social',
+  image: '',
+  rsvpEnabled: true,
+  hostId: ada.id,
+}
+
+const grace: Invitation = {
+  id: '7a1f6a52-4b53-4b0e-9a3c-0d6c1f2b9e10',
+  eventId: event.id,
+  email: 'grace@example.com',
+  firstName: 'Grace',
+  lastName: 'Hopper',
+  phone: '+1 555 010 0199',
+  status: 'accepted',
+  token: 'kq3ZcVbnT0O1p9u4mYx2Hg',
+  respondedAt: '2026-11-26T07:08:57.482Z',
+  userId: ada.id,
+  emailSentAt: '2026-11-25T07:08:58.120Z',
+  createdAt: '2026-11-25T07:08:57.482Z',
+  updatedAt: '2026-11-26T07:08:57.482Z',
+}
+// Invited by email only, and the email did not go out.
+const alan: Invitation = {
+  ...grace,
+  id: 'c0a8012e-0000-4000-8000-000000000002',
+  email: 'alan@example.com',
+  firstName: null,
+  lastName: null,
+  phone: null,
+  status: 'pending',
+  token: 'N-BmF19VFtFEA6IPMJqotw',
+  respondedAt: null,
+  userId: null,
+  emailSentAt: null,
+}
+// Declined long ago and never emailed, like the guests of the sample events.
+const edsger: Invitation = {
+  ...alan,
+  id: 'c0a8012e-0000-4000-8000-000000000003',
+  email: 'edsger@example.com',
+  firstName: 'Edsger',
+  lastName: 'Dijkstra',
+  status: 'declined',
+  token: 'aaaaaaaaaaaaaaaaaaaaaa',
+}
+
+function renderDetails(props: Partial<React.ComponentProps<typeof EventDetails>> = {}) {
+  return render(
+    <EventDetails
+      event={event}
+      onEdit={vi.fn()}
+      onBack={vi.fn()}
+      currentUser={ada}
+      isHost
+      {...props}
+    />,
+  )
+}
+
+/** The card of one guest in the list, found by their email. */
+const rowOf = (email: string) =>
+  screen
+    // The email also starts notices above the list, which are not in a card. A guest without a
+    // name has it twice in theirs: as the name and on the line under it.
+    .getAllByText((text) => text.startsWith(email))
+    .map((element) => element.closest<HTMLElement>('div.rounded-xl'))
+    .find((card) => card !== null)!
+
+const writeText = vi.fn(async (_text: string) => {})
+
+beforeEach(() => {
+  vi.mocked(fetchEventInvitations).mockReset().mockResolvedValue([grace, alan, edsger])
+  vi.mocked(inviteGuests).mockReset()
+  vi.mocked(removeInvitation).mockReset().mockResolvedValue()
+  vi.mocked(resendInvitationEmail).mockReset()
+  writeText.mockClear()
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+})
+
+afterEach(() => {
+  Reflect.deleteProperty(navigator, 'clipboard')
+})
+
+describe('the guest list on the event page', () => {
+  it('shows the guests the server has, with their answers', async () => {
+    renderDetails()
+    expect(screen.getByText('Loading the guest list...')).toBeTruthy()
+    expect(await screen.findByText('Grace Hopper')).toBeTruthy()
+    expect(fetchEventInvitations).toHaveBeenCalledExactlyOnceWith(event.id)
+
+    expect(screen.getByText('3 Total')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Accepted (1)' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Pending (1)' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Declined (1)' })).toBeTruthy()
+
+    const row = rowOf('grace@example.com')
+    expect(row.textContent).toContain('grace@example.com · +1 555 010 0199')
+    expect(within(row).getByText('Signed in')).toBeTruthy()
+    expect(within(row).queryByText('Email not sent')).toBeNull()
+  })
+
+  it('shows a guest without a name by their email', async () => {
+    renderDetails()
+    await screen.findByText('Grace Hopper')
+    const row = rowOf('alan@example.com')
+    // The email is the name and the line under it, and its first letter stands in for initials.
+    expect(within(row).getAllByText('alan@example.com')).toHaveLength(2)
+    expect(within(row).getByText('A')).toBeTruthy()
+    expect(within(row).queryByText('Signed in')).toBeNull()
+  })
+
+  it('offers to send the email or copy the link only for a guest who can still answer', async () => {
+    renderDetails()
+    await screen.findByText('Grace Hopper')
+    expect(within(rowOf('alan@example.com')).getByText('Email not sent')).toBeTruthy()
+    // Never emailed either, but he has answered.
+    expect(within(rowOf('edsger@example.com')).queryByText('Email not sent')).toBeNull()
+    expect(screen.getAllByRole('button', { name: /Send the invitation email/ })).toHaveLength(1)
+  })
+
+  it('does not load a guest list for someone who is not the host', () => {
+    renderDetails({ isHost: false })
+    expect(fetchEventInvitations).not.toHaveBeenCalled()
+    expect(screen.queryByText('Attendees')).toBeNull()
+  })
+
+  it('says so when the guest list cannot be loaded, and tries again', async () => {
+    vi.mocked(fetchEventInvitations).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    renderDetails()
+    expect(await screen.findByText('Could not load the guest list')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('Grace Hopper')).toBeTruthy()
+  })
+
+  it('invites a guest from the dialog and adds them to the list', async () => {
+    vi.mocked(fetchEventInvitations).mockResolvedValue([])
+    vi.mocked(inviteGuests).mockResolvedValue({ invitations: [grace], alreadyInvited: [] })
+    renderDetails()
+    expect(await screen.findByText('No guests invited yet')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Invite guest' }))
+    const dialog = screen.getByRole('dialog', { name: 'Invite a guest' })
+    const type = (label: string | RegExp, value: string) =>
+      fireEvent.change(within(dialog).getByLabelText(label), { target: { value } })
+    type('First name', 'Grace')
+    type('Email', 'Grace@example.com')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Send invitation' }))
+
+    expect((await screen.findByRole('status')).textContent).toBe(
+      'An invitation was emailed to grace@example.com.',
+    )
+    expect(inviteGuests).toHaveBeenCalledExactlyOnceWith(event.id, [
+      { email: 'grace@example.com', firstName: 'Grace', lastName: null, phone: null },
+    ])
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByText('Grace Hopper')).toBeTruthy()
+    expect(screen.getByText('1 Total')).toBeTruthy()
+  })
+
+  it('tells the host when the guest is invited but the email did not go out', async () => {
+    vi.mocked(fetchEventInvitations).mockResolvedValue([])
+    vi.mocked(inviteGuests).mockResolvedValue({ invitations: [alan], alreadyInvited: [] })
+    renderDetails()
+    await screen.findByText('No guests invited yet')
+    fireEvent.click(screen.getByRole('button', { name: 'Invite guest' }))
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'alan@example.com' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send invitation' }))
+
+    expect((await screen.findByRole('status')).textContent).toBe(
+      'alan@example.com is invited, but the email could not be sent. Send it again or copy their link below.',
+    )
+    expect(within(rowOf('alan@example.com')).getByText('Email not sent')).toBeTruthy()
+  })
+
+  it('keeps the dialog open for a guest who is already invited', async () => {
+    vi.mocked(inviteGuests).mockResolvedValue({
+      invitations: [],
+      alreadyInvited: ['grace@example.com'],
+    })
+    renderDetails()
+    await screen.findByText('Grace Hopper')
+    fireEvent.click(screen.getByRole('button', { name: 'Invite guest' }))
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'grace@example.com' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send invitation' }))
+
+    const dialog = screen.getByRole('dialog')
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(
+      'grace@example.com is already invited to this event.',
+    )
+    expect(screen.getByText('3 Total')).toBeTruthy()
+  })
+
+  it('sends the email again and takes the notice off the guest', async () => {
+    vi.mocked(resendInvitationEmail).mockResolvedValue({
+      ...alan,
+      emailSentAt: '2026-11-27T10:00:00.000Z',
+    })
+    renderDetails()
+    await screen.findByText('Grace Hopper')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Send the invitation email to alan@example.com' }),
+    )
+
+    expect((await screen.findByRole('status')).textContent).toBe(
+      'An invitation was emailed to alan@example.com.',
+    )
+    expect(resendInvitationEmail).toHaveBeenCalledExactlyOnceWith(event.id, alan.id)
+    expect(screen.queryByText('Email not sent')).toBeNull()
+  })
+
+  it('shows why the email could not be sent', async () => {
+    vi.mocked(resendInvitationEmail).mockRejectedValue(
+      new ApiError(502, ['The email could not be sent. Try again later']),
+    )
+    renderDetails()
+    await screen.findByText('Grace Hopper')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Send the invitation email to alan@example.com' }),
+    )
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'The email could not be sent. Try again later',
+    )
+    expect(screen.getByText('Email not sent')).toBeTruthy()
+  })
+
+  it('copies the link of a guest for the host to pass on', async () => {
+    renderDetails()
+    await screen.findByText('Grace Hopper')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Copy the invitation link of alan@example.com' }),
+    )
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(
+        `${window.location.origin}/rsvp/N-BmF19VFtFEA6IPMJqotw`,
+      ),
+    )
+    expect((await screen.findByRole('status')).textContent).toContain(
+      'The link for alan@example.com was copied.',
+    )
+  })
+
+  it('shows the link when the browser will not copy it', async () => {
+    writeText.mockRejectedValueOnce(new Error('denied'))
+    renderDetails()
+    await screen.findByText('Grace Hopper')
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Copy the invitation link of alan@example.com' }),
+    )
+    expect((await screen.findByRole('status')).textContent).toBe(
+      `The link for alan@example.com: ${window.location.origin}/rsvp/N-BmF19VFtFEA6IPMJqotw`,
+    )
+  })
+
+  it('uninvites a guest', async () => {
+    renderDetails()
+    await screen.findByText('Grace Hopper')
+    fireEvent.click(screen.getByRole('button', { name: 'Remove grace@example.com' }))
+
+    await waitFor(() => expect(screen.queryByText('Grace Hopper')).toBeNull())
+    expect(removeInvitation).toHaveBeenCalledExactlyOnceWith(event.id, grace.id)
+    expect(screen.getByText('2 Total')).toBeTruthy()
+    expect(screen.getByRole('status').textContent).toBe('grace@example.com is no longer invited.')
+  })
+
+  it('keeps the guest when they cannot be removed', async () => {
+    vi.mocked(removeInvitation).mockRejectedValue(new TypeError('Failed to fetch'))
+    renderDetails()
+    await screen.findByText('Grace Hopper')
+    fireEvent.click(screen.getByRole('button', { name: 'Remove grace@example.com' }))
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Could not remove the guest. Check your connection and try again.',
+    )
+    expect(screen.getByText('Grace Hopper')).toBeTruthy()
+  })
+
+  it('checks in guests who accepted, as the page above it says', async () => {
+    const onToggleCheckIn = vi.fn()
+    const { rerender } = renderDetails({ onToggleCheckIn })
+    await screen.findByText('Grace Hopper')
+    expect(screen.getByText('0 of 1 attendees')).toBeTruthy()
+    // Only Grace accepted, so only she can be checked in.
+    fireEvent.click(screen.getByRole('button', { name: 'Check In' }))
+    expect(onToggleCheckIn).toHaveBeenCalledExactlyOnceWith(grace.id)
+
+    rerender(
+      <EventDetails
+        event={event}
+        onEdit={vi.fn()}
+        onBack={vi.fn()}
+        currentUser={ada}
+        isHost
+        onToggleCheckIn={onToggleCheckIn}
+        checkIns={{ [grace.id]: '2026-12-05T19:00:00.000Z' }}
+      />,
+    )
+    expect(screen.getByRole('button', { name: 'Checked In' })).toBeTruthy()
+    expect(screen.getByText('1 of 1 attendees')).toBeTruthy()
+    expect(screen.getByText('100%')).toBeTruthy()
+  })
+})

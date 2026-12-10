@@ -131,6 +131,11 @@ function stubServer(user: typeof ada | null, events: ApiEvent[] = []) {
       if (!user) return new Response(null, { status: 401 })
       return Response.json(null)
     }
+    // The guest list of an event (host only). Nobody is invited.
+    if (/^\/api\/events\/[^/]+\/invitations$/.test(url)) {
+      if (!user) return new Response(null, { status: 401 })
+      return Response.json({ invitations: [] })
+    }
     if (url.startsWith('/api/events/')) {
       const index = events.findIndex((item) => item.id === url.slice('/api/events/'.length))
       if (index === -1) return Response.json({ error: 'Event not found' }, { status: 404 })

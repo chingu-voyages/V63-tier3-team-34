@@ -22,11 +22,8 @@ import {
 } from 'lucide-react'
 import StatCard from './StatCard'
 import EventCard, { EventCardSkeleton } from './EventCard'
-import { exampleUsers } from './exampleUsers'
 import CreateEvent from './CreateEvent'
 import type { EventData } from './CreateEvent'
-import type { InvitedGuest } from './CreateEvent'
-import type { Attendee } from '../../types/event'
 import EventDetails, { EventDetailsSkeleton } from './EventDetails'
 import MyInvitations from './Invitations'
 import type { Event, InvitationResponse } from '../../types/event'
@@ -74,8 +71,7 @@ export default function EventsDashboard({ account }: { account: User }) {
   const { logout } = useAuth()
   const navigate = useNavigate()
   // One page of the signed-in user's own events, from GET /api/events: the server does the
-  // paging, the status filter and the search. Changes made on this page (edits, attendees,
-  // check-ins) are still kept in this state only and are not saved to the server.
+  // paging, the status filter and the search.
   const [events, setEvents] = useState<Event[]>([])
   const [loaded, setLoaded] = useState<LoadedList | null>(null)
   // Counts of all the user's events by status. Kept while another page or filter loads.
@@ -119,7 +115,9 @@ export default function EventsDashboard({ account }: { account: User }) {
   // none and "My Invitations" stays empty.
   const [invitationIds, setInvitationIds] = useState<string[]>([])
 
-  const availableUsers: InvitedGuest[] = exampleUsers
+  // Who is checked in, by invitation id, and since when. The server does not store check-ins
+  // yet, so they last as long as this page is open.
+  const [checkIns, setCheckIns] = useState<Record<string, string>>({})
 
   // Attendees are still local data with numeric ids (the API's invitations are not used here
   // yet), so the signed-in account answers invitations under a stand-in id.
@@ -340,113 +338,10 @@ export default function EventsDashboard({ account }: { account: User }) {
     setInvitationIds((prevIds) => prevIds.filter((id) => id !== eventId))
   }
 
-  // Invite selected users to the selected event
-  const handleInviteAttendees = (newAttendees: Attendee[]) => {
-    if (!selectedEvent) return
-
-    setEvents((prevEvents) =>
-      prevEvents.map((event) => {
-        if (event.id !== selectedEvent.id) return event
-
-        const existingAttendees = event.attendees ?? []
-
-        const uniqueNewAttendees = newAttendees.filter(
-          (newAttendee) =>
-            !existingAttendees.some(
-              (existingAttendee) =>
-                existingAttendee.id === newAttendee.id ||
-                existingAttendee.email.toLowerCase() === newAttendee.email.toLowerCase(),
-            ),
-        )
-
-        return {
-          ...event,
-          attendees: [...existingAttendees, ...uniqueNewAttendees],
-        }
-      }),
-    )
-
-    setSelectedEvent((prevEvent) => {
-      if (!prevEvent) return prevEvent
-
-      const existingAttendees = prevEvent.attendees ?? []
-
-      const uniqueNewAttendees = newAttendees.filter(
-        (newAttendee) =>
-          !existingAttendees.some(
-            (existingAttendee) =>
-              existingAttendee.id === newAttendee.id ||
-              existingAttendee.email.toLowerCase() === newAttendee.email.toLowerCase(),
-          ),
-      )
-
-      return {
-        ...prevEvent,
-        attendees: [...existingAttendees, ...uniqueNewAttendees],
-      }
-    })
-  }
-
-  // Remove an attendee from the selected event
-  const handleRemoveAttendee = (attendeeId: number) => {
-    if (!selectedEvent) return
-
-    setEvents((prevEvents) =>
-      prevEvents.map((event) =>
-        event.id === selectedEvent.id
-          ? {
-              ...event,
-              attendees: (event.attendees ?? []).filter((attendee) => attendee.id !== attendeeId),
-            }
-          : event,
-      ),
-    )
-
-    setSelectedEvent((prevEvent) =>
-      prevEvent
-        ? {
-            ...prevEvent,
-            attendees: (prevEvent.attendees ?? []).filter((attendee) => attendee.id !== attendeeId),
-          }
-        : prevEvent,
-    )
-  }
-
-  // Toggle attendee check-in status
-  const handleCheckInAttendee = (attendeeId: number) => {
-    const updateAttendee = (attendee: Attendee): Attendee => {
-      // Only accepted attendees can be checked in
-      if (attendee.id !== attendeeId || attendee.status !== 'Accepted') {
-        return attendee
-      }
-
-      // Toggle check-in status
-      return {
-        ...attendee,
-        checkedInAt: attendee.checkedInAt ? null : new Date().toISOString(),
-      }
-    }
-
-    // Update the main events array
-    setEvents((previousEvents) =>
-      previousEvents.map((event) =>
-        event.id === selectedEvent?.id
-          ? {
-              ...event,
-              attendees: event.attendees?.map(updateAttendee),
-            }
-          : event,
-      ),
-    )
-
-    // Update the currently selected event
-    setSelectedEvent((previousEvent) =>
-      previousEvent
-        ? {
-            ...previousEvent,
-            attendees: previousEvent.attendees?.map(updateAttendee),
-          }
-        : null,
+  // Check a guest in, or out again
+  const handleToggleCheckIn = (invitationId: string) => {
+    setCheckIns(({ [invitationId]: checkedInAt, ...others }) =>
+      checkedInAt ? others : { ...others, [invitationId]: new Date().toISOString() },
     )
   }
 
@@ -961,10 +856,8 @@ export default function EventsDashboard({ account }: { account: User }) {
             onEdit={() => setSelection('Edit Event')}
             onBack={closeEventDetails}
             onDelete={handleDelete}
-            availableUsers={availableUsers}
-            onInviteAttendees={handleInviteAttendees}
-            onRemoveAttendee={handleRemoveAttendee}
-            onCheckInAttendee={handleCheckInAttendee}
+            checkIns={checkIns}
+            onToggleCheckIn={handleToggleCheckIn}
           />
         )}
 
