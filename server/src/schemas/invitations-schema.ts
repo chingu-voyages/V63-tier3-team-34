@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { isTimeZone } from '../mail/invitation-email.js'
 import { bodyError } from './events-schema.js'
 
 export const MAX_GUESTS_PER_REQUEST = 100
@@ -26,6 +27,12 @@ const phone = z
   })
   .transform((value) => value || null)
   .nullable()
+
+/** The zone the invitation email shows the event's date in. The host's browser knows it. */
+const timeZone = z
+  .string({ error: 'timeZone must be a string' })
+  .max(64, { error: 'timeZone must be an IANA time zone, e.g. America/New_York' })
+  .refine(isTimeZone, { error: 'timeZone must be an IANA time zone, e.g. America/New_York' })
 
 const guestsError = {
   error: `guests must be an array of 1 to ${MAX_GUESTS_PER_REQUEST} objects like { "email": "ada@example.com" }`,
@@ -56,9 +63,13 @@ export const inviteGuestsSchema = z.object(
       .transform((guests) =>
         guests.filter((g, i) => guests.findIndex((other) => other.email === g.email) === i),
       ),
+    timeZone: timeZone.optional(),
   },
   bodyError,
 )
+
+/** Sending a guest's email again. The body may be left out altogether. */
+export const sendInvitationSchema = z.object({ timeZone: timeZone.optional() }, bodyError)
 
 export const eventInvitationParamsSchema = z.object({
   id: z.uuid({ error: 'id must be a valid UUID' }),
@@ -80,5 +91,6 @@ export const answerInvitationSchema = z.object(
   bodyError,
 )
 
+export type SendInvitationInput = z.infer<typeof sendInvitationSchema>
 export type InviteGuestsInput = z.infer<typeof inviteGuestsSchema>
 export type AnswerInvitationInput = z.infer<typeof answerInvitationSchema>

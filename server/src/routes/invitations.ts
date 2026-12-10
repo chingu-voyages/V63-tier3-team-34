@@ -6,6 +6,7 @@ import {
   eventInvitationParamsSchema,
   invitationTokenParamsSchema,
   inviteGuestsSchema,
+  sendInvitationSchema,
 } from '../schemas/invitations-schema.js'
 import * as authService from '../services/auth-service.js'
 import * as invitationsService from '../services/invitations-service.js'
@@ -21,7 +22,7 @@ eventInvitationsRouter.use(requireAuth)
 eventInvitationsRouter.post('/', async (req, res) => {
   const { id } = eventIdParamsSchema.parse(req.params)
   const input = inviteGuestsSchema.parse(req.body)
-  const result = await invitationsService.inviteGuests(id, req.user!.id, input)
+  const result = await invitationsService.inviteGuests(id, req.user!, input)
   res.status(201).json(result)
 })
 
@@ -35,6 +36,13 @@ eventInvitationsRouter.delete('/:invitationId', async (req, res) => {
   const { id, invitationId } = eventInvitationParamsSchema.parse(req.params)
   await invitationsService.removeInvitation(id, invitationId, req.user!.id)
   res.status(204).end()
+})
+
+// Emails the guest their invitation again, for when the first email did not go out or got lost.
+eventInvitationsRouter.post('/:invitationId/send', async (req, res) => {
+  const { id, invitationId } = eventInvitationParamsSchema.parse(req.params)
+  const input = sendInvitationSchema.parse(req.body ?? {})
+  res.json(await invitationsService.sendInvitationEmail(id, invitationId, req.user!, input))
 })
 
 /**

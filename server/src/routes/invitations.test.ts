@@ -1,6 +1,11 @@
 import request from 'supertest'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { config } from '../config.js'
 import type { Event, Invitation, User } from '../db/schema.js'
+
+// Whether the server has a mail provider. Tests switch it off to get the server of a developer
+// who has no Resend key.
+const mail = vi.hoisted(() => ({ configured: true }))
 
 vi.mock('../db/events-repo.js', () => ({
   findEventById: vi.fn(),
@@ -8,9 +13,18 @@ vi.mock('../db/events-repo.js', () => ({
 vi.mock('../db/invitations-repo.js', () => ({
   createInvitations: vi.fn(),
   findInvitationsByEventId: vi.fn(),
+  findInvitationById: vi.fn(),
+  markInvitationsEmailed: vi.fn(),
+  countInvitationsEmailedSince: vi.fn(),
   deleteInvitation: vi.fn(),
   findInvitationByToken: vi.fn(),
   answerInvitationByToken: vi.fn(),
+}))
+vi.mock('../mail/index.js', () => ({
+  mailer: { send: vi.fn() },
+  get mailConfigured() {
+    return mail.configured
+  },
 }))
 vi.mock('../db/sessions-repo.js', () => ({
   findUserBySessionId: vi.fn(),
@@ -20,10 +34,14 @@ const { findEventById } = await import('../db/events-repo.js')
 const {
   createInvitations,
   findInvitationsByEventId,
+  findInvitationById,
+  markInvitationsEmailed,
+  countInvitationsEmailedSince,
   deleteInvitation,
   findInvitationByToken,
   answerInvitationByToken,
 } = await import('../db/invitations-repo.js')
+const { mailer } = await import('../mail/index.js')
 const { findUserBySessionId } = await import('../db/sessions-repo.js')
 const { app } = await import('../app.js')
 
@@ -73,6 +91,17 @@ const invitation: Invitation = {
   updatedAt: new Date('2026-11-20T00:00:00Z'),
 }
 
+const alan: Invitation = {
+  ...invitation,
+  id: 'c0a8012e-0000-4000-8000-000000000002',
+  email: 'alan@example.com',
+  firstName: null,
+  lastName: null,
+  token: 'kq3ZcVbnT0O1p9u4mYx2Hg',
+}
+
+const linkOf = (guest: Invitation) => `${config.clientOrigin}/rsvp/${guest.token}`
+
 const otherUserId = '11111111-1111-4111-8111-111111111111'
 const sessionCookie = 'session=test-token'
 const invitationsUrl = `/api/events/${event.id}/invitations`
@@ -87,11 +116,27 @@ beforeEach(() => {
   vi.mocked(findEventById).mockReset().mockResolvedValue(event)
   vi.mocked(createInvitations).mockReset().mockResolvedValue([])
   vi.mocked(findInvitationsByEventId).mockReset()
+  vi.mocked(findInvitationById).mockReset().mockResolvedValue(invitation)
+  // The database as it would answer: the same guests, now with the time of their email.
+  vi.mocked(markInvitationsEmailed)
+    .mockReset()
+    .mockImplementation(async (ids, sentAt) =>
+      [invitation, alan]
+        .filter((guest) => ids.includes(guest.id))
+        .map((guest) => ({ ...guest, emailSentAt: sentAt })),
+    )
+  vi.mocked(countInvitationsEmailedSince).mockReset().mockResolvedValue(0)
+  vi.mocked(mailer.send).mockReset().mockResolvedValue()
+  mail.configured = true
   vi.mocked(deleteInvitation).mockReset()
   vi.mocked(findInvitationByToken).mockReset()
   vi.mocked(answerInvitationByToken).mockReset()
   // Any request that carries a session cookie is treated as the host being logged in.
   vi.mocked(findUserBySessionId).mockReset().mockResolvedValue(host)
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
 })
 
 describe('POST /api/events/:id/invitations', () => {
@@ -117,7 +162,7 @@ describe('POST /api/events/:id/invitations', () => {
           token: 'N-BmF19VFtFEA6IPMJqotw',
           respondedAt: null,
           userId: null,
-          emailSentAt: null,
+          emailSentAt: expect.any(String),
           createdAt: '2026-11-20T00:00:00.000Z',
           updatedAt: '2026-11-20T00:00:00.000Z',
         },
@@ -175,6 +220,91 @@ describe('POST /api/events/:id/invitations', () => {
     expect(res.status).toBe(201)
     expect(res.body.invitations).toHaveLength(1)
     expect(res.body.alreadyInvited).toEqual(['alan@example.com'])
+  })
+
+  it('emails every new guest their own link', async () => {
+    vi.mocked(createInvitations).mockResolvedValue([invitation, alan])
+    const before = Date.now()
+    const res = await invite({ guests: [{ email: 'grace@example.com' }, { email: alan.email }] })
+
+    expect(mailer.send).toHaveBeenCalledOnce()
+    const messages = vi.mocked(mailer.send).mock.calls[0]![0]
+    expect(messages.map((message) => message.to)).toEqual(['grace@example.com', alan.email])
+    expect(messages[0]).toMatchObject({ subject: 'Ada Lovelace invited you to Kickoff' })
+    expect(messages[0]!.text).toContain(linkOf(invitation))
+    expect(messages[0]!.text).not.toContain(alan.token)
+    expect(messages[1]!.text).toContain(linkOf(alan))
+
+    expect(markInvitationsEmailed).toHaveBeenCalledWith([invitation.id, alan.id], expect.any(Date))
+    for (const invited of res.body.invitations as { emailSentAt: string }[]) {
+      expect(new Date(invited.emailSentAt).getTime()).toBeGreaterThanOrEqual(before)
+    }
+  })
+
+  it('shows the date of the event in the time zone of the host', async () => {
+    vi.mocked(createInvitations).mockResolvedValue([invitation])
+    await invite({ guests: [{ email: 'grace@example.com' }], timeZone: 'America/New_York' })
+    const [message] = vi.mocked(mailer.send).mock.calls[0]![0]
+    expect(message!.text).toContain('Tuesday, December 1, 2026 at 1:00 PM EST')
+  })
+
+  it('does not email guests who were already invited', async () => {
+    // The default: the repo created nothing, so everyone was invited before.
+    const res = await invite({ guests: [{ email: 'grace@example.com' }] })
+    expect(res.status).toBe(201)
+    expect(res.body).toEqual({ invitations: [], alreadyInvited: ['grace@example.com'] })
+    expect(mailer.send).not.toHaveBeenCalled()
+    expect(countInvitationsEmailedSince).not.toHaveBeenCalled()
+  })
+
+  it('still invites the guests when their emails cannot be sent', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.mocked(createInvitations).mockResolvedValue([invitation])
+    vi.mocked(mailer.send).mockRejectedValue(new Error('Resend refused the emails (500)'))
+    const res = await invite({ guests: [{ email: 'grace@example.com' }] })
+    expect(res.status).toBe(201)
+    expect(res.body.invitations).toMatchObject([{ id: invitation.id, emailSentAt: null }])
+    expect(markInvitationsEmailed).not.toHaveBeenCalled()
+    expect(console.error).toHaveBeenCalled()
+  })
+
+  it('writes the links to the log instead when the server cannot send email', async () => {
+    mail.configured = false
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    vi.mocked(createInvitations).mockResolvedValue([invitation])
+    const res = await invite({ guests: [{ email: 'grace@example.com' }] })
+    expect(res.status).toBe(201)
+    expect(res.body.invitations).toMatchObject([{ id: invitation.id, emailSentAt: null }])
+    expect(mailer.send).not.toHaveBeenCalled()
+    expect(log.mock.calls.flat().join('\n')).toContain(linkOf(invitation))
+  })
+
+  it('emails only as many guests as the host has left for the day', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.mocked(createInvitations).mockResolvedValue([invitation, alan])
+    vi.mocked(countInvitationsEmailedSince).mockResolvedValue(99)
+    const before = Date.now()
+    const res = await invite({ guests: [{ email: 'grace@example.com' }, { email: alan.email }] })
+
+    expect(res.status).toBe(201)
+    const [hostId, since] = vi.mocked(countInvitationsEmailedSince).mock.calls[0]!
+    expect(hostId).toBe(host.id)
+    expect(before - since.getTime()).toBeGreaterThanOrEqual(24 * 60 * 60 * 1000 - 1000)
+    expect(vi.mocked(mailer.send).mock.calls[0]![0].map((m) => m.to)).toEqual([invitation.email])
+    expect(res.body.invitations).toMatchObject([
+      { id: invitation.id, emailSentAt: expect.any(String) },
+      { id: alan.id, emailSentAt: null },
+    ])
+  })
+
+  it('emails nobody once the host has reached the limit for the day', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.mocked(createInvitations).mockResolvedValue([invitation])
+    vi.mocked(countInvitationsEmailedSince).mockResolvedValue(100)
+    const res = await invite({ guests: [{ email: 'grace@example.com' }] })
+    expect(res.status).toBe(201)
+    expect(res.body.invitations).toMatchObject([{ id: invitation.id, emailSentAt: null }])
+    expect(mailer.send).not.toHaveBeenCalled()
   })
 
   it('rejects a request without a session', async () => {
@@ -251,6 +381,11 @@ describe('POST /api/events/:id/invitations', () => {
       { guests: [{ email: 'grace@example.com', phone: '1'.repeat(31) }] },
       ['phone must be at most 30 characters'],
     ],
+    [
+      'a time zone that does not exist',
+      { guests: [{ email: 'grace@example.com' }], timeZone: 'Mars/Olympus' },
+      ['timeZone must be an IANA time zone, e.g. America/New_York'],
+    ],
   ])('rejects %s', async (_name, body, details) => {
     const res = await invite(body)
     expect(res.status).toBe(400)
@@ -309,6 +444,120 @@ describe('GET /api/events/:id/invitations', () => {
     vi.mocked(findEventById).mockResolvedValue(undefined)
     const res = await request(app).get(invitationsUrl).set('Cookie', sessionCookie)
     expect(res.status).toBe(404)
+  })
+})
+
+describe('POST /api/events/:id/invitations/:invitationId/send', () => {
+  const url = `${invitationsUrl}/${invitation.id}/send`
+  const send = (body?: object) => {
+    const req = request(app).post(url).set('Cookie', sessionCookie)
+    return body ? req.send(body) : req
+  }
+  const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60 * 1000)
+
+  it('emails the guest their link again and returns the invitation', async () => {
+    const before = Date.now()
+    const res = await send()
+    expect(res.status).toBe(200)
+    expect(findInvitationById).toHaveBeenCalledWith(event.id, invitation.id)
+    const messages = vi.mocked(mailer.send).mock.calls[0]![0]
+    expect(messages).toHaveLength(1)
+    expect(messages[0]).toMatchObject({ to: 'grace@example.com' })
+    expect(messages[0]!.text).toContain(linkOf(invitation))
+    expect(res.body).toMatchObject({ id: invitation.id, email: 'grace@example.com' })
+    expect(new Date(res.body.emailSentAt).getTime()).toBeGreaterThanOrEqual(before)
+  })
+
+  it('takes the time zone to show the date in', async () => {
+    await send({ timeZone: 'Europe/Paris' })
+    const [message] = vi.mocked(mailer.send).mock.calls[0]![0]
+    expect(message!.text).toContain('7:00 PM GMT+1')
+  })
+
+  it('sends again to a guest who was emailed more than a minute ago', async () => {
+    vi.mocked(findInvitationById).mockResolvedValue({ ...invitation, emailSentAt: minutesAgo(2) })
+    const res = await send()
+    expect(res.status).toBe(200)
+    expect(mailer.send).toHaveBeenCalledOnce()
+  })
+
+  it('refuses to email a guest twice within a minute', async () => {
+    vi.mocked(findInvitationById).mockResolvedValue({
+      ...invitation,
+      emailSentAt: minutesAgo(0.5),
+    })
+    const res = await send()
+    expect(res.status).toBe(429)
+    expect(res.body).toEqual({
+      error: 'This guest was emailed a moment ago. Try again in a minute',
+    })
+    expect(mailer.send).not.toHaveBeenCalled()
+  })
+
+  it('refuses once the host has reached the limit for the day', async () => {
+    vi.mocked(countInvitationsEmailedSince).mockResolvedValue(100)
+    const res = await send()
+    expect(res.status).toBe(429)
+    expect(res.body.error).toBe(
+      'You have reached the limit of 100 invitation emails in 24 hours. Try again later',
+    )
+    expect(mailer.send).not.toHaveBeenCalled()
+  })
+
+  it.each(['accepted', 'declined'] as const)(
+    'does not email a guest who has %s',
+    async (status) => {
+      vi.mocked(findInvitationById).mockResolvedValue({ ...invitation, status })
+      const res = await send()
+      expect(res.status).toBe(409)
+      expect(res.body).toEqual({ error: 'This guest has already answered' })
+      expect(mailer.send).not.toHaveBeenCalled()
+    },
+  )
+
+  it('answers 502 when the email cannot be sent', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.mocked(mailer.send).mockRejectedValue(new Error('Resend refused the emails (500)'))
+    const res = await send()
+    expect(res.status).toBe(502)
+    expect(res.body).toEqual({ error: 'The email could not be sent. Try again later' })
+    expect(markInvitationsEmailed).not.toHaveBeenCalled()
+  })
+
+  it('answers 503 and writes the link to the log when the server cannot send email', async () => {
+    mail.configured = false
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const res = await send()
+    expect(res.status).toBe(503)
+    expect(res.body).toEqual({ error: 'This server is not set up to send emails' })
+    expect(log.mock.calls.flat().join('\n')).toContain(linkOf(invitation))
+  })
+
+  it('returns 404 when the event has no such invitation', async () => {
+    vi.mocked(findInvitationById).mockResolvedValue(undefined)
+    const res = await send()
+    expect(res.status).toBe(404)
+    expect(res.body.error).toBe('Invitation not found')
+  })
+
+  it('rejects a request without a session', async () => {
+    const res = await request(app).post(url)
+    expect(res.status).toBe(401)
+    expect(mailer.send).not.toHaveBeenCalled()
+  })
+
+  it('refuses a user who is not the host', async () => {
+    vi.mocked(findEventById).mockResolvedValue({ ...event, hostId: otherUserId })
+    const res = await send()
+    expect(res.status).toBe(403)
+    expect(mailer.send).not.toHaveBeenCalled()
+  })
+
+  it('rejects a time zone that does not exist', async () => {
+    const res = await send({ timeZone: 'Mars/Olympus' })
+    expect(res.status).toBe(400)
+    expect(res.body.details).toEqual(['timeZone must be an IANA time zone, e.g. America/New_York'])
+    expect(mailer.send).not.toHaveBeenCalled()
   })
 })
 

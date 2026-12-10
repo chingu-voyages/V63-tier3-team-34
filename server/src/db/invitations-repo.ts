@@ -1,4 +1,4 @@
-import { and, asc, count, eq, ne } from 'drizzle-orm'
+import { and, asc, count, eq, gte, inArray, ne } from 'drizzle-orm'
 import { db } from './index.js'
 import { events, invitations, type Event, type Invitation, type NewInvitation } from './schema.js'
 
@@ -37,6 +37,41 @@ export async function findInvitationsByEventId(eventId: string): Promise<Invitat
     .from(invitations)
     .where(eq(invitations.eventId, eventId))
     .orderBy(asc(invitations.createdAt), asc(invitations.email))
+}
+
+export async function findInvitationById(
+  eventId: string,
+  id: string,
+): Promise<Invitation | undefined> {
+  const [invitation] = await db
+    .select()
+    .from(invitations)
+    .where(and(eq(invitations.id, id), eq(invitations.eventId, eventId)))
+    .limit(1)
+  return invitation
+}
+
+/** Records that these invitations were emailed at `sentAt`, and returns them as they are now. */
+export async function markInvitationsEmailed(ids: string[], sentAt: Date): Promise<Invitation[]> {
+  if (ids.length === 0) return []
+  return db
+    .update(invitations)
+    .set({ emailSentAt: sentAt })
+    .where(inArray(invitations.id, ids))
+    .returning()
+}
+
+/**
+ * How many guests of the host's events were emailed since `since`. A guest who was emailed
+ * twice counts once, and one who was uninvited since does not count.
+ */
+export async function countInvitationsEmailedSince(hostId: string, since: Date): Promise<number> {
+  const [row] = await db
+    .select({ emailed: count() })
+    .from(invitations)
+    .innerJoin(events, eq(invitations.eventId, events.id))
+    .where(and(eq(events.hostId, hostId), gte(invitations.emailSentAt, since)))
+  return row?.emailed ?? 0
 }
 
 export async function deleteInvitation(eventId: string, id: string): Promise<boolean> {

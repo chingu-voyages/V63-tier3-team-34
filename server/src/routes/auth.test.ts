@@ -11,6 +11,7 @@ const config = vi.hoisted(() => ({
   seedSampleData: false,
   gcsBucket: '',
   uploadsDir: '/tmp/uploads-not-used-by-these-tests',
+  mail: { resendApiKey: '', from: '' },
   oauth: {
     github: { clientId: 'gh-id', clientSecret: 'gh-secret' },
     google: { clientId: 'google-id', clientSecret: 'google-secret' },
