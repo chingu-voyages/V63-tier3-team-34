@@ -52,7 +52,7 @@ export class ApiError extends Error {
 }
 
 /** Turns an error response (`{ error, details? }`, see "Errors" in server/AGENTS.md) into an ApiError. */
-async function toApiError(response: Response): Promise<ApiError> {
+export async function toApiError(response: Response): Promise<ApiError> {
   if (response.status === 401) {
     return new ApiError(401, ['You are signed out. Sign in again, then retry.'])
   }
@@ -68,7 +68,7 @@ async function toApiError(response: Response): Promise<ApiError> {
   )
 }
 
-const jsonRequest = (method: string, body: unknown): RequestInit => ({
+export const jsonRequest = (method: string, body: unknown): RequestInit => ({
   method,
   headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify(body),
