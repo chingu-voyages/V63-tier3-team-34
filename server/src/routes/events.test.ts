@@ -7,6 +7,8 @@ vi.mock('../db/events-repo.js', () => ({
   findEventById: vi.fn(),
   findEventsPageByHostId: vi.fn(),
   countEventsByStatus: vi.fn(),
+  findAllEventsPage: vi.fn(),
+  countAllEventsByStatus: vi.fn(),
   findEventByShareToken: vi.fn(),
   updateEvent: vi.fn(),
   deleteEvent: vi.fn(),
@@ -35,6 +37,8 @@ const {
   findEventById,
   findEventsPageByHostId,
   countEventsByStatus,
+  findAllEventsPage,
+  countAllEventsByStatus,
   findEventByShareToken,
   updateEvent,
   deleteEvent,
@@ -81,6 +85,10 @@ beforeEach(() => {
   vi.mocked(findEventById).mockReset()
   vi.mocked(findEventsPageByHostId).mockReset().mockResolvedValue({ events: [], total: 0 })
   vi.mocked(countEventsByStatus)
+    .mockReset()
+    .mockResolvedValue({ all: 0, upcoming: 0, ongoing: 0, past: 0 })
+  vi.mocked(findAllEventsPage).mockReset().mockResolvedValue({ events: [], total: 0 })
+  vi.mocked(countAllEventsByStatus)
     .mockReset()
     .mockResolvedValue({ all: 0, upcoming: 0, ongoing: 0, past: 0 })
   vi.mocked(findEventByShareToken).mockReset()
@@ -336,6 +344,38 @@ describe('POST /api/events', () => {
     })
     expect(res.status).toBe(400)
     expect(res.body.details).toContain('endsAt must be after startsAt')
+  })
+})
+
+describe('GET /api/events/all', () => {
+  it('needs a login', async () => {
+    const res = await request(app).get('/api/events/all')
+    expect(res.status).toBe(401)
+    expect(findAllEventsPage).not.toHaveBeenCalled()
+  })
+
+  it('lists and counts only what the logged-in user can see', async () => {
+    vi.mocked(findAllEventsPage).mockResolvedValue({ events: [sample], total: 1 })
+    vi.mocked(countAllEventsByStatus).mockResolvedValue({
+      all: 1,
+      upcoming: 1,
+      ongoing: 0,
+      past: 0,
+    })
+
+    const res = await request(app)
+      .get('/api/events/all?status=upcoming')
+      .set('Cookie', sessionCookie)
+    expect(res.status).toBe(200)
+    expect(res.body.events.map((event: { id: string }) => event.id)).toEqual([sample.id])
+    expect(res.body.counts).toEqual({ all: 1, upcoming: 1, ongoing: 0, past: 0 })
+
+    // The viewer decides which private events are in: only their own.
+    const [viewerId, filter, page, now] = vi.mocked(findAllEventsPage).mock.calls[0]!
+    expect(viewerId).toBe(host.id)
+    expect(filter).toEqual({ status: 'upcoming', isSample: undefined, search: undefined })
+    expect(page).toEqual({ limit: 20, offset: 0 })
+    expect(countAllEventsByStatus).toHaveBeenCalledExactlyOnceWith(host.id, now)
   })
 })
 

@@ -52,6 +52,7 @@ import type { User } from '@/lib/auth'
 import type { EventData } from './CreateEvent'
 import InviteGuestDialog, { type GuestDetails } from './InviteGuestDialog'
 import EventMetrics from './EventMetrics'
+import { tabsOf, type EventTab } from './dashboardRoutes'
 
 const responseOf: Record<Invitation['status'], InvitationResponse> = {
   pending: 'Pending',
@@ -83,6 +84,13 @@ interface EventDetailsProps {
   onToggleCheckIn?: (invitationId: string) => void
   currentUser: User
   isHost: boolean
+  /**
+   * The host's tab to show, when the page that shows this one keeps it (in the URL, say). A tab
+   * the event does not have shows its first tab instead. Left out, the tabs keep their own state.
+   */
+  tab?: EventTab
+  /** Called with the tab the host picked, instead of switching to it, when `tab` is given. */
+  onTabChange?: (tab: EventTab) => void
 }
 
 // interface Event {
@@ -129,6 +137,8 @@ export default function EventDetails({
   onToggleCheckIn,
   currentUser,
   isHost,
+  tab,
+  onTabChange,
 }: EventDetailsProps) {
   const [isInviteModalOpen, setIsInviteModalOpen] = useState(false)
   const [isDeleteOpen, setIsDeleteOpen] = useState(false)
@@ -161,9 +171,22 @@ export default function EventDetails({
   const [registrationError, setRegistrationError] = useState('')
 
   // Handle oragnaizer options
-  const [activeTab, setActiveTab] = useState('registrations')
+  const tabs = tabsOf(event)
+  // Registrations are for public events only; a private event is by email invitation only.
+  const takesRegistrations = tabs.includes('registrations')
+  const [ownTab, setOwnTab] = useState<EventTab>(tabs[0]!)
+  const wantedTab = tab ?? ownTab
+  // A visitor has no tabs: they only see the registration section.
+  const activeTab: EventTab = !isHost
+    ? 'registrations'
+    : tabs.includes(wantedTab)
+      ? wantedTab
+      : tabs[0]!
+  const setActiveTab = (next: EventTab) => (onTabChange ?? setOwnTab)(next)
 
   const eventId = String(event.id)
+  // The server takes registrations only for an event that is not over (and only public ones).
+  const registrationOpen = event.status !== 'Past'
 
   // The host's own place on the guest list, which they take with "You are attending".
   const ownEmail = currentUser.email.toLowerCase()
@@ -383,6 +406,8 @@ export default function EventDetails({
             : registration,
         ),
       )
+      // An accepted registration puts the user on the guest list: load it again to show them.
+      if (updated.status === 'accepted') setInvitationsAttempt((attempt) => attempt + 1)
     } catch (error) {
       setRegistrationError(
         error instanceof ApiError
@@ -428,7 +453,7 @@ export default function EventDetails({
     let cancelled = false
 
     async function loadRegistrations() {
-      if (!event.rsvpEnabled) {
+      if (!event.rsvpEnabled || !takesRegistrations) {
         setRegistrationLoading(false)
         return
       }
@@ -468,7 +493,7 @@ export default function EventDetails({
     return () => {
       cancelled = true
     }
-  }, [event.id, event.rsvpEnabled, isHost])
+  }, [event.id, event.rsvpEnabled, isHost, takesRegistrations])
 
   // The guest list. It is separate from the registrations above, which are only loaded for
   // an event that takes them.
@@ -707,19 +732,21 @@ export default function EventDetails({
                     role="tablist"
                     aria-label="Event management sections"
                   >
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={activeTab === 'registrations'}
-                      onClick={() => setActiveTab('registrations')}
-                      className={`rounded-lg px-4 py-2.5 text-sm font-semibold transition ${
-                        activeTab === 'registrations'
-                          ? 'bg-indigo-600 text-white shadow-sm'
-                          : 'bg-slate-100 text-slate-600 hover:bg-indigo-50 hover:text-indigo-700'
-                      }`}
-                    >
-                      Registrations
-                    </button>
+                    {takesRegistrations && (
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activeTab === 'registrations'}
+                        onClick={() => setActiveTab('registrations')}
+                        className={`rounded-lg px-4 py-2.5 text-sm font-semibold transition ${
+                          activeTab === 'registrations'
+                            ? 'bg-indigo-600 text-white shadow-sm'
+                            : 'bg-slate-100 text-slate-600 hover:bg-indigo-50 hover:text-indigo-700'
+                        }`}
+                      >
+                        Registrations
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -754,7 +781,7 @@ export default function EventDetails({
             )}
 
             <div className="">
-              {activeTab === 'registrations' && (
+              {activeTab === 'registrations' && takesRegistrations && (
                 <div role="tabpanel">
                   {/* Registration */}
                   {event.rsvpEnabled && (
@@ -779,6 +806,11 @@ export default function EventDetails({
                               <span className="inline-flex items-center gap-2 rounded-full bg-indigo-50 px-4 py-2 text-sm font-semibold capitalize text-indigo-700">
                                 <ClipboardList size={17} />
                                 Registration: {myRegistration.status}
+                              </span>
+                            ) : !registrationOpen ? (
+                              <span className="inline-flex items-center gap-2 rounded-full bg-slate-100 px-4 py-2 text-sm font-semibold text-slate-600">
+                                <ClipboardList size={17} />
+                                This event has ended
                               </span>
                             ) : (
                               <Button

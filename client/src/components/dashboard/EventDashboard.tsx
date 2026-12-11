@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import {
   CalendarDays,
   LayoutDashboard,
@@ -44,6 +44,25 @@ import { inviteGuests } from '@/lib/invitations'
 import { toEventForm, toEventInput } from './eventForm'
 import { discardEventDraft, readEventDraft } from './eventDraft'
 import DashboardBanner from './DashboardBanner'
+import {
+  dashboardPath,
+  eventPath,
+  parseDashboardPath,
+  tabsOf,
+  type SidebarPage,
+} from './dashboardRoutes'
+
+/** The sidebar's links, in order. Each is a page of its own, with its own URL. */
+const sidebarLinks: { page: SidebarPage; icon: ReactNode }[] = [
+  { page: 'Dashboard', icon: <LayoutDashboard size={19} /> },
+  { page: 'My Events', icon: <Calendar size={19} /> },
+  { page: 'My Invitations', icon: <Mail size={19} /> },
+  { page: 'Attending', icon: <Users size={19} /> },
+  { page: 'Create Event', icon: <Plus size={19} /> },
+  { page: 'Analytics', icon: <ChartNoAxesCombined size={19} /> },
+  { page: 'Financial', icon: <CircleDollarSign size={19} /> },
+  { page: 'Settings', icon: <Settings size={19} /> },
+]
 
 type EventFilter = 'All' | 'Upcoming' | 'Ongoing' | 'Past'
 
@@ -71,6 +90,13 @@ interface LoadedList {
 export default function EventsDashboard({ account }: { account: User }) {
   const { logout } = useAuth()
   const navigate = useNavigate()
+  // Which page is open is in the URL (dashboardRoutes.ts), so each page can be linked to,
+  // reloaded, and reached with the browser's Back and Forward.
+  const { pathname } = useLocation()
+  const route = parseDashboardPath(pathname)
+  const selection = route?.page ?? 'Dashboard'
+  const routeEventId = route && 'eventId' in route ? route.eventId : undefined
+  const routeTab = route?.page === 'Event Details' ? route.tab : undefined
   // One page of the signed-in user's own events, from GET /api/events: the server does the
   // paging, the status filter and the search.
   const [events, setEvents] = useState<Event[]>([])
@@ -79,6 +105,7 @@ export default function EventsDashboard({ account }: { account: User }) {
   const [counts, setCounts] = useState<EventList['counts'] | null>(null)
   const [loadAttempt, setLoadAttempt] = useState(0)
 
+  // The event of the details and edit pages, as GET /api/events/:id last returned it.
   const [selectedEvent, setSelectedEvent] = useState<Event | null>(null)
   // The details page reads its event from GET /api/events/:id every time it is opened.
   // `detailsOpened` counts the times it was opened (or retried), `detailsLoaded` is the answer.
@@ -86,7 +113,9 @@ export default function EventsDashboard({ account }: { account: User }) {
   // Which list of events is loaded: "Dashboard" has all of the user's events, sample events
   // included; "My Events" only has the ones the user created. It is also where the pages that
   // are opened from a list (details, edit) go back to.
-  const [eventsView, setEventsView] = useState<'Dashboard' | 'My Events'>('Dashboard')
+  const [eventsView, setEventsView] = useState<'Dashboard' | 'My Events'>(
+    selection === 'My Events' ? 'My Events' : 'Dashboard',
+  )
   const [detailsLoaded, setDetailsLoaded] = useState<{
     key: string
     result: 'ready' | 'missing' | 'failed'
@@ -99,18 +128,26 @@ export default function EventsDashboard({ account }: { account: User }) {
   // The event a visitor set up as a guest ("Try Demo") before signing in. It is waiting in the
   // browser, and the dashboard opens on the form with it, ready to be saved.
   const [draft, setDraft] = useState(readEventDraft)
-  const [selection, setSelectionState] = useState(draft ? 'Create Event' : 'Dashboard')
-  /** Opens another page of the dashboard. */
-  const setSelection = (next: string) => {
-    setSelectionState(next)
-    // The draft is done with once its form is left, saved or not. Until then it stays in the
-    // browser, so reloading the page does not lose it.
-    if (draft && next !== 'Create Event') {
+  // Whether the draft's form has been shown: the draft is done with once that form is left,
+  // saved or not. Until then it stays in the browser, so reloading the page does not lose it.
+  const draftShown = useRef(false)
+  useEffect(() => {
+    if (!draft) return
+    if (selection === 'Create Event') draftShown.current = true
+    else if (draftShown.current) {
       setDraft(null)
       discardEventDraft()
     }
-  }
+  }, [draft, selection])
+
   const [currentPage, setCurrentPage] = useState(1)
+  // Arriving on a list page shows that list, from its first page. "My Events" has no status
+  // cards to show or change a filter with, so it lists everything.
+  if ((selection === 'Dashboard' || selection === 'My Events') && selection !== eventsView) {
+    setEventsView(selection)
+    setCurrentPage(1)
+    if (selection === 'My Events') setStatusFilter('All')
+  }
   const [showSuccessModal, setShowSuccessModal] = useState(false)
   // What else there is to say in that modal: what became of the guests of a new event.
   const [savedNote, setSavedNote] = useState('')
@@ -209,9 +246,13 @@ export default function EventsDashboard({ account }: { account: User }) {
   const retryLoadingEvents = () => setLoadAttempt((attempt) => attempt + 1)
 
   // As with the list above: the details are loading until an answer for this key has arrived.
-  const selectedEventId = selectedEvent?.id
+  const selectedEventId = routeEventId
   const detailsKey = `${selectedEventId}|${detailsOpened}`
-  const detailsState = detailsLoaded?.key !== detailsKey ? 'loading' : detailsLoaded.result
+  const detailsState =
+    detailsLoaded?.key !== detailsKey ||
+    (detailsLoaded.result === 'ready' && selectedEvent?.id !== selectedEventId)
+      ? 'loading'
+      : detailsLoaded.result
 
   useEffect(() => {
     if (!selectedEventId) return
@@ -226,7 +267,7 @@ export default function EventsDashboard({ account }: { account: User }) {
         const event = toDashboardEvent(fresh)
         // Attendees are local data that the API does not return, so they are carried over.
         setSelectedEvent((current) =>
-          current?.id === event.id ? { ...event, attendees: current.attendees } : current,
+          current?.id === event.id ? { ...event, attendees: current.attendees } : event,
         )
         setEvents((list) =>
           list.map((item) =>
@@ -245,14 +286,12 @@ export default function EventsDashboard({ account }: { account: User }) {
 
   const openEventDetails = (event: Event) => {
     setSelectedEvent(event)
-    setSelection('Event Details')
     setDetailsOpened((opened) => opened + 1)
+    navigate(eventPath(event.id))
   }
 
-  const closeEventDetails = () => {
-    setSelectedEvent(null)
-    setSelection(eventsView)
-  }
+  // Back to the list the event was opened from.
+  const closeEventDetails = () => navigate(dashboardPath(eventsView))
 
   const handleLogout = async () => {
     // The dashboard is for signed-in users only, so logging out leaves it.
@@ -263,9 +302,8 @@ export default function EventsDashboard({ account }: { account: User }) {
   // the form or the confirmation shows; nothing below the `await` runs in that case.
 
   /** Back to the list, loaded again: its events, order, pages and counters may all have changed. */
-  const showSavedEvents = () => {
-    setSelectedEvent(null)
-    setSelection(eventsView)
+  const showSavedEvents = ({ replace = false } = {}) => {
+    navigate(dashboardPath(eventsView), { replace })
     retryLoadingEvents()
   }
 
@@ -314,10 +352,10 @@ export default function EventsDashboard({ account }: { account: User }) {
     setEventsView('My Events')
     setStatusFilter('All')
     setCurrentPage(1)
-    setSelection('Event Details')
     setDetailsOpened(opened)
     // The server just returned the event, so its page is shown at once instead of a skeleton.
     setDetailsLoaded({ key: `${created.id}|${opened}`, result: 'ready' })
+    navigate(eventPath(created.id))
     retryLoadingEvents()
     setShowSuccessModal(true)
   }
@@ -333,7 +371,8 @@ export default function EventsDashboard({ account }: { account: User }) {
   const handleDelete = async () => {
     if (!selectedEvent) return
     await deleteEvent(selectedEvent.id)
-    showSavedEvents()
+    // In place of the event's page, so that Back does not lead to an event that is gone.
+    showSavedEvents({ replace: true })
   }
 
   const handleCancel = () => {
@@ -400,6 +439,26 @@ export default function EventsDashboard({ account }: { account: User }) {
   // while loading and a dash if loading failed, never a misleading 0.
   const countsLoading = counts === null && eventsState === 'loading'
 
+  const onEventPage =
+    (selection === 'Event Details' || selection === 'Edit Event') && selectedEventId !== undefined
+
+  // A path under the dashboard that is none of its pages.
+  if (!route) return <Navigate to={dashboardPath('Dashboard')} replace />
+  // Back from signing in with an event set up in the demo: its form, to save it.
+  if (draft && !draftShown.current && selection === 'Dashboard') {
+    return <Navigate to={dashboardPath('Create Event')} replace />
+  }
+  // A tab this event does not have, like Registrations of a private event: its first tab.
+  if (
+    routeTab &&
+    selectedEvent &&
+    selectedEvent.id === selectedEventId &&
+    detailsState === 'ready' &&
+    !tabsOf(selectedEvent).includes(routeTab)
+  ) {
+    return <Navigate to={eventPath(selectedEvent.id)} replace />
+  }
+
   return (
     <div className="flex min-h-screen bg-[#f5f6ff] text-slate-900">
       {/* Mobile sidebar overlay */}
@@ -434,128 +493,24 @@ export default function EventsDashboard({ account }: { account: User }) {
           </button>
         </div>
 
-        <div className="flex flex-1 flex-col gap-2">
-          <div
-            className={`flex items-center gap-3 rounded-lg px-3 py-3 text-sm hover:cursor-pointer ${
-              selection === 'Dashboard'
-                ? 'bg-indigo-100 font-semibold text-indigo-700'
-                : 'font-medium text-slate-600 transition hover:bg-indigo-50 hover:text-indigo-700'
-            }`}
-            onClick={() => {
-              setSelection('Dashboard')
-              if (eventsView !== 'Dashboard') {
-                setEventsView('Dashboard')
-                setCurrentPage(1)
-              }
-            }}
-          >
-            <LayoutDashboard size={19} />
-            Dashboard
-          </div>
-
-          <div
-            className={`flex items-center gap-3 rounded-lg px-3 py-3 text-sm hover:cursor-pointer ${
-              selection === 'My Events'
-                ? 'bg-indigo-100 font-semibold text-indigo-700'
-                : 'font-medium text-slate-600 transition hover:bg-indigo-50 hover:text-indigo-700'
-            }`}
-            onClick={() => {
-              setSelection('My Events')
-              if (eventsView !== 'My Events') {
-                setEventsView('My Events')
-                // This page has no status cards to show or change a filter with, so it lists
-                // everything from the first page.
-                setStatusFilter('All')
-                setCurrentPage(1)
-              }
-            }}
-          >
-            <Calendar size={19} />
-            My Events
-          </div>
-          <div
-            className={`flex items-center gap-3 rounded-lg px-3 py-3 text-sm hover:cursor-pointer ${
-              selection === 'My Invitations'
-                ? 'bg-indigo-100 font-semibold text-indigo-700'
-                : 'font-medium text-slate-600 transition hover:bg-indigo-50 hover:text-indigo-700'
-            }`}
-            onClick={() => {
-              setSelection('My Invitations')
-            }}
-          >
-            <Mail size={19} />
-            My Invitations
-          </div>
-          <div
-            className={`flex items-center gap-3 rounded-lg px-3 py-3 text-sm hover:cursor-pointer ${
-              selection === 'Attending'
-                ? 'bg-indigo-100 font-semibold text-indigo-700'
-                : 'font-medium text-slate-600 transition hover:bg-indigo-50 hover:text-indigo-700'
-            }`}
-            onClick={() => {
-              setSelection('Attending')
-            }}
-          >
-            <Users size={19} />
-            Attending
-          </div>
-
-          <div
-            className={`flex items-center gap-3 rounded-lg px-3 py-3 text-sm hover:cursor-pointer ${
-              selection === 'Create Event'
-                ? 'bg-indigo-100 font-semibold text-indigo-700'
-                : 'font-medium text-slate-600 transition hover:bg-indigo-50 hover:text-indigo-700'
-            }`}
-            onClick={() => {
-              setSelection('Create Event')
-            }}
-          >
-            <Plus size={19} />
-            Create Event
-          </div>
-
-          <div
-            className={`flex items-center gap-3 rounded-lg px-3 py-3 text-sm hover:cursor-pointer ${
-              selection === 'Analytics'
-                ? 'bg-indigo-100 font-semibold text-indigo-700'
-                : 'font-medium text-slate-600 transition hover:bg-indigo-50 hover:text-indigo-700'
-            }`}
-            onClick={() => {
-              setSelection('Analytics')
-            }}
-          >
-            <ChartNoAxesCombined size={19} />
-            Analytics
-          </div>
-
-          <div
-            className={`flex items-center gap-3 rounded-lg px-3 py-3 text-sm hover:cursor-pointer ${
-              selection === 'Financial'
-                ? 'bg-indigo-100 font-semibold text-indigo-700'
-                : 'font-medium text-slate-600 transition hover:bg-indigo-50 hover:text-indigo-700'
-            }`}
-            onClick={() => {
-              setSelection('Financial')
-            }}
-          >
-            <CircleDollarSign size={19} />
-            Financial
-          </div>
-
-          <div
-            className={`flex items-center gap-3 rounded-lg px-3 py-3 text-sm hover:cursor-pointer ${
-              selection === 'Settings'
-                ? 'bg-indigo-100 font-semibold text-indigo-700'
-                : 'font-medium text-slate-600 transition hover:bg-indigo-50 hover:text-indigo-700'
-            }`}
-            onClick={() => {
-              setSelection('Settings')
-            }}
-          >
-            <Settings size={19} />
-            Settings
-          </div>
-        </div>
+        <nav className="flex flex-1 flex-col gap-2" aria-label="Dashboard">
+          {sidebarLinks.map(({ page, icon }) => (
+            <Link
+              key={page}
+              to={dashboardPath(page)}
+              aria-current={selection === page ? 'page' : undefined}
+              onClick={() => setSidebarOpen(false)}
+              className={`flex items-center gap-3 rounded-lg px-3 py-3 text-sm ${
+                selection === page
+                  ? 'bg-indigo-100 font-semibold text-indigo-700'
+                  : 'font-medium text-slate-600 transition hover:bg-indigo-50 hover:text-indigo-700'
+              }`}
+            >
+              {icon}
+              {page}
+            </Link>
+          ))}
+        </nav>
 
         {/* Signed-in user */}
         <div className="flex items-center gap-3 border-t border-indigo-100 pt-5">
@@ -824,11 +779,11 @@ export default function EventsDashboard({ account }: { account: User }) {
           />
         )}
 
-        {/* Event Details */}
-        {selection === 'Event Details' && selectedEvent && detailsState === 'loading' && (
+        {/* Event Details, and its edit form: both need the event loaded first. */}
+        {onEventPage && detailsState === 'loading' && (
           <EventDetailsSkeleton onBack={closeEventDetails} />
         )}
-        {selection === 'Event Details' && selectedEvent && detailsState === 'missing' && (
+        {onEventPage && detailsState === 'missing' && (
           <div
             role="alert"
             className="mx-auto w-full max-w-5xl rounded-2xl border border-dashed border-red-200 bg-white p-10 text-center"
@@ -850,7 +805,7 @@ export default function EventsDashboard({ account }: { account: User }) {
             </button>
           </div>
         )}
-        {selection === 'Event Details' && selectedEvent && detailsState === 'failed' && (
+        {onEventPage && detailsState === 'failed' && (
           <div
             role="alert"
             className="mx-auto w-full max-w-5xl rounded-2xl border border-dashed border-red-200 bg-white p-10 text-center"
@@ -892,7 +847,9 @@ export default function EventsDashboard({ account }: { account: User }) {
             }}
             currentUser={account}
             isHost={selectedEvent.hostId === account.id}
-            onEdit={() => setSelection('Edit Event')}
+            tab={routeTab}
+            onTabChange={(tab) => navigate(eventPath(selectedEvent.id, tab))}
+            onEdit={() => navigate(eventPath(selectedEvent.id, 'edit'))}
             onBack={closeEventDetails}
             onDelete={handleDelete}
             checkIns={checkIns}
@@ -901,12 +858,12 @@ export default function EventsDashboard({ account }: { account: User }) {
         )}
 
         {/* Edit Event */}
-        {selection === 'Edit Event' && selectedEvent && (
+        {selection === 'Edit Event' && selectedEvent && detailsState === 'ready' && (
           <CreateEvent
             key={selectedEvent.id}
             initialEvent={toEventForm(selectedEvent)}
             onSave={handleUpdate}
-            onCancel={() => setSelection('Event Details')}
+            onCancel={() => navigate(eventPath(selectedEvent.id))}
           />
         )}
 

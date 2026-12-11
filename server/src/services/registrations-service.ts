@@ -1,5 +1,6 @@
 import * as registrationsRepo from '../db/registrations-repo.js'
 import * as eventsRepo from '../db/events-repo.js'
+import type { Event, Registration } from '../db/schema.js'
 import * as eventsService from './events-service.js'
 import { HttpError } from '../errors/http-error.js'
 import type {
@@ -7,6 +8,23 @@ import type {
   UpdateRegistrationInput,
 } from '../schemas/registrations-schema.js'
 
+const HOUR_MS = 60 * 60 * 1000
+
+/** Whether the event is over: the same rule as the "past" status of the event lists. */
+function hasEnded(event: Event, now: Date): boolean {
+  const endsAt =
+    event.endsAt ?? new Date(event.startsAt.getTime() + eventsRepo.OPEN_ENDED_EVENT_HOURS * HOUR_MS)
+  return endsAt <= now
+}
+
+const registrationNotFound = (): HttpError => new HttpError(404, 'Registration not found')
+const alreadyReviewed = (): HttpError =>
+  new HttpError(409, 'This registration has already been reviewed')
+
+/**
+ * The signed-in user asks to attend an event. Only a public event that is not over takes
+ * requests, and never from its own host: they use "You are attending" on the guest list.
+ */
 export async function createRegistration(
   eventId: string,
   userId: string,
@@ -20,6 +38,18 @@ export async function createRegistration(
 
   if (!event.rsvpEnabled) {
     throw new HttpError(400, 'Registration is not enabled for this event')
+  }
+
+  if (event.hostId === userId) {
+    throw new HttpError(400, 'You cannot register for your own event')
+  }
+
+  if (!event.isPublic) {
+    throw new HttpError(403, 'Only public events take registrations')
+  }
+
+  if (hasEnded(event, new Date())) {
+    throw new HttpError(409, 'This event has already ended')
   }
 
   const existing = await registrationsRepo.findRegistrationByEventAndUser(eventId, userId)
@@ -61,33 +91,53 @@ export async function listRegistrations(eventId: string, hostId: string) {
   return registrationsRepo.findRegistrationsByEventId(eventId)
 }
 
+/**
+ * The host accepts or declines an open registration; a reviewed one cannot change. Accepting
+ * puts the user on the guest list as going, and takes a spot like any guest: a full event
+ * refuses. A user who was already invited and accepted keeps the spot they have.
+ */
 export async function updateRegistration(
   eventId: string,
   registrationId: string,
   hostId: string,
   input: UpdateRegistrationInput,
-) {
+): Promise<Registration> {
   await eventsService.getEventForHost(eventId, hostId)
 
   const existing = await registrationsRepo.findRegistrationById(eventId, registrationId)
 
   if (!existing) {
-    throw new HttpError(404, 'Registration not found')
+    throw registrationNotFound()
   }
 
   if (existing.status !== 'open') {
-    throw new HttpError(409, 'This registration has already been reviewed')
+    throw alreadyReviewed()
   }
 
-  const updated = await registrationsRepo.updateRegistrationStatus(
+  if (input.status === 'declined') {
+    const declined = await registrationsRepo.declineOpenRegistration(eventId, registrationId)
+    if (declined) return declined
+    // Reviewed or removed since the read above.
+    throw (await registrationsRepo.findRegistrationById(eventId, registrationId))
+      ? alreadyReviewed()
+      : registrationNotFound()
+  }
+
+  const accepted = await registrationsRepo.acceptRegistration(
     eventId,
     registrationId,
-    input.status,
+    ({ registration, event, invitation, otherAcceptedCount }) => {
+      if (registration.status !== 'open') throw alreadyReviewed()
+      const needsSpot = invitation?.status !== 'accepted'
+      if (needsSpot && event.maxGuests !== null && otherAcceptedCount >= event.maxGuests) {
+        throw new HttpError(409, 'This event is full')
+      }
+    },
   )
 
-  if (!updated) {
-    throw new HttpError(404, 'Registration not found')
+  if (!accepted) {
+    throw registrationNotFound()
   }
 
-  return updated
+  return accepted
 }

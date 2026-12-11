@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, within, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, within, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { eventStatus, type ApiEvent, type EventList } from './lib/events'
@@ -1438,5 +1438,121 @@ describe('App', () => {
     expect(window.location.pathname).toBe('/')
     fireEvent.click(screen.getByRole('link', { name: 'Miami AI Founders & Web3 Demo Night' }))
     expect(screen.getByRole('button', { name: 'You’re going!' })).toBeTruthy()
+  })
+
+  describe('each page of the dashboard has its own URL', () => {
+    const path = () => window.location.pathname
+    const publicGala: ApiEvent = { ...gala, isPublic: true }
+
+    it('changes the URL with the sidebar, and opens the page of a URL', async () => {
+      const fetchMock = stubServer(ada, [gala])
+      window.history.replaceState({}, '', '/eventdashboard')
+      const { unmount } = render(<App />)
+      await screen.findByRole('heading', { name: 'Annual Holiday Gala' })
+
+      fireEvent.click(screen.getByRole('link', { name: 'My Events' }))
+      expect(path()).toBe('/eventdashboard/my-events')
+      expect(screen.getByRole('link', { name: 'My Events' }).getAttribute('aria-current')).toBe(
+        'page',
+      )
+      fireEvent.click(screen.getByRole('link', { name: 'Create Event' }))
+      expect(path()).toBe('/eventdashboard/create')
+      fireEvent.click(screen.getByRole('link', { name: 'My Invitations' }))
+      expect(path()).toBe('/eventdashboard/invitations')
+      unmount()
+
+      // Loaded straight from the address bar.
+      fetchMock.mockClear()
+      window.history.replaceState({}, '', '/eventdashboard/my-events')
+      render(<App />)
+      expect(await screen.findByRole('heading', { level: 2, name: 'My Events' })).toBeTruthy()
+      expect(fetchMock).toHaveBeenCalledWith('/api/events?page=1&pageSize=12&isSample=false')
+      expect(fetchMock.mock.calls.some(([url]) => url.startsWith('/api/events/all'))).toBe(false)
+    })
+
+    it('gives an event and each of its tabs a URL, which Back returns through', async () => {
+      stubServer(ada, [publicGala])
+      window.history.replaceState({}, '', '/eventdashboard')
+      render(<App />)
+      fireEvent.click(await screen.findByRole('heading', { name: 'Annual Holiday Gala' }))
+      expect(path()).toBe(`/eventdashboard/events/${gala.id}`)
+      await screen.findByText('Dinner, awards and dancing.')
+      expect(screen.getByRole('tab', { name: 'Registrations' }).getAttribute('aria-selected')).toBe(
+        'true',
+      )
+
+      fireEvent.click(screen.getByRole('tab', { name: 'Attendees' }))
+      expect(path()).toBe(`/eventdashboard/events/${gala.id}/attendees`)
+      fireEvent.click(screen.getByRole('tab', { name: 'Metrics' }))
+      expect(path()).toBe(`/eventdashboard/events/${gala.id}/metrics`)
+      expect(screen.getByRole('tab', { name: 'Metrics' }).getAttribute('aria-selected')).toBe(
+        'true',
+      )
+
+      act(() => window.history.back())
+      await waitFor(() =>
+        expect(screen.getByRole('tab', { name: 'Attendees' }).getAttribute('aria-selected')).toBe(
+          'true',
+        ),
+      )
+      expect(path()).toBe(`/eventdashboard/events/${gala.id}/attendees`)
+
+      fireEvent.click(screen.getByRole('button', { name: 'Edit Event' }))
+      expect(path()).toBe(`/eventdashboard/events/${gala.id}/edit`)
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      expect(path()).toBe(`/eventdashboard/events/${gala.id}`)
+
+      fireEvent.click(screen.getByRole('button', { name: 'Back to Events' }))
+      expect(path()).toBe('/eventdashboard')
+    })
+
+    it('opens an event on the tab in its URL', async () => {
+      const fetchMock = stubServer(ada, [publicGala])
+      window.history.replaceState({}, '', `/eventdashboard/events/${gala.id}/attendees`)
+      render(<App />)
+      // Once the server has said who is signed in.
+      expect(await screen.findByRole('status', { name: 'Loading the event' })).toBeTruthy()
+      await screen.findByRole('heading', { level: 1, name: 'Annual Holiday Gala' })
+      expect(screen.getByRole('tab', { name: 'Attendees' }).getAttribute('aria-selected')).toBe(
+        'true',
+      )
+      expect(fetchMock).toHaveBeenCalledWith(`/api/events/${gala.id}`)
+    })
+
+    it('opens the edit form of its URL with the event filled in', async () => {
+      stubServer(ada, [publicGala])
+      window.history.replaceState({}, '', `/eventdashboard/events/${gala.id}/edit`)
+      render(<App />)
+      expect(await screen.findByDisplayValue('Annual Holiday Gala')).toBeTruthy()
+    })
+
+    it('has no Registrations tab for a private event, not even by URL', async () => {
+      stubServer(ada, [gala])
+      window.history.replaceState({}, '', `/eventdashboard/events/${gala.id}/registrations`)
+      render(<App />)
+      await screen.findByRole('heading', { level: 1, name: 'Annual Holiday Gala' })
+      expect(screen.queryByRole('tab', { name: 'Registrations' })).toBeNull()
+      expect(screen.getByRole('tab', { name: 'Attendees' }).getAttribute('aria-selected')).toBe(
+        'true',
+      )
+      await waitFor(() => expect(path()).toBe(`/eventdashboard/events/${gala.id}`))
+    })
+
+    it('says so for an event of a URL that does not exist', async () => {
+      stubServer(ada, [])
+      window.history.replaceState({}, '', '/eventdashboard/events/no-such-event')
+      render(<App />)
+      expect(
+        await screen.findByRole('heading', { name: 'This event no longer exists' }),
+      ).toBeTruthy()
+    })
+
+    it('opens the dashboard for a path under it that is no page', async () => {
+      stubServer(ada, [gala])
+      window.history.replaceState({}, '', '/eventdashboard/nowhere')
+      render(<App />)
+      expect(await screen.findByRole('heading', { name: 'All Events' })).toBeTruthy()
+      expect(path()).toBe('/eventdashboard')
+    })
   })
 })

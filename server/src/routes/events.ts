@@ -29,11 +29,11 @@ eventsRouter.get('/', requireAuth, async (req, res) => {
   res.json(await eventsService.listEventsForHost(req.user!.id, query))
 })
 
-// All events across every host.
+// The events of every host that the user can see: public ones, and their own private ones.
 eventsRouter.get('/all', requireAuth, async (req, res) => {
   const query = listEventsQuerySchema.parse(req.query)
 
-  res.json(await eventsService.listAllEvents(query))
+  res.json(await eventsService.listAllEvents(req.user!.id, query))
 })
 
 eventsRouter.get('/share/:shareToken', async (req, res) => {
