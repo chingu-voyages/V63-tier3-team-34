@@ -42,6 +42,7 @@ import {
 import {
   attendOwnEvent,
   fetchEventInvitations,
+  fetchMyInvitation,
   invitationLink,
   inviteGuests,
   removeInvitation,
@@ -160,6 +161,12 @@ export default function EventDetails({
   const [isRegistrationOpen, setIsRegistrationOpen] = useState(false)
   const [referralSource, setReferralSource] = useState<ReferralSource | ''>('')
   const [referralOther, setReferralOther] = useState('')
+
+  // The signed-in user's own invitation, when they are not the host: an invited guest answers
+  // that instead of registering. `undefined` until the server has said.
+  const [myInvitation, setMyInvitation] = useState<Invitation | null | undefined>(
+    isHost ? null : undefined,
+  )
 
   // Registration data
   const [myRegistration, setMyRegistration] = useState<Registration | null>(null)
@@ -495,6 +502,23 @@ export default function EventDetails({
     }
   }, [event.id, event.rsvpEnabled, isHost, takesRegistrations])
 
+  useEffect(() => {
+    if (isHost) return
+    let cancelled = false
+    setMyInvitation(undefined)
+    fetchMyInvitation(eventId)
+      .then((invitation) => {
+        if (!cancelled) setMyInvitation(invitation)
+      })
+      .catch(() => {
+        // Not knowing leaves registering open: the server refuses an invited guest anyway.
+        if (!cancelled) setMyInvitation(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [eventId, isHost])
+
   // The guest list. It is separate from the registrations above, which are only loaded for
   // an event that takes them.
   useEffect(() => {
@@ -781,10 +805,56 @@ export default function EventDetails({
             )}
 
             <div className="">
-              {activeTab === 'registrations' && takesRegistrations && (
+              {activeTab === 'registrations' && (takesRegistrations || myInvitation) && (
                 <div role="tabpanel">
-                  {/* Registration */}
-                  {event.rsvpEnabled && (
+                  {/* An invited guest's invitation, in place of registering. */}
+                  {myInvitation && (
+                    <div className="border-t border-slate-100 p-6 sm:p-8">
+                      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+                        <div>
+                          <h2 className="text-lg font-bold text-slate-900">Your Invitation</h2>
+                          <p className="mt-1 text-sm text-slate-500">
+                            You are on the guest list of this event.
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-3">
+                          <span
+                            className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold ${
+                              myInvitation.status === 'accepted'
+                                ? 'bg-green-50 text-green-700'
+                                : myInvitation.status === 'declined'
+                                  ? 'bg-red-50 text-red-700'
+                                  : 'bg-indigo-50 text-indigo-700'
+                            }`}
+                          >
+                            <Mail size={17} />
+                            {myInvitation.status === 'accepted'
+                              ? "You're going"
+                              : myInvitation.status === 'declined'
+                                ? 'You declined'
+                                : "You're invited"}
+                          </span>
+
+                          {registrationOpen && event.rsvpEnabled && (
+                            <Button
+                              asChild
+                              variant={myInvitation.status === 'pending' ? 'default' : 'outline'}
+                            >
+                              <a href={invitationLink(myInvitation.token)}>
+                                {myInvitation.status === 'pending'
+                                  ? 'Respond to invitation'
+                                  : 'Change your answer'}
+                              </a>
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Registration, for a public event: not for a guest who is invited already. */}
+                  {event.rsvpEnabled && takesRegistrations && !myInvitation && (
                     <div className="border-t border-slate-100 p-6 sm:p-8">
                       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
                         <div>
@@ -798,7 +868,7 @@ export default function EventDetails({
 
                         {!isHost && (
                           <div>
-                            {registrationLoading ? (
+                            {registrationLoading || myInvitation === undefined ? (
                               <Button disabled variant="outline">
                                 Checking registration...
                               </Button>

@@ -86,6 +86,16 @@ export async function fetchEventInvitations(eventId: string): Promise<Invitation
 }
 
 /** Uninvites a guest: their link stops working. */
+/**
+ * The signed-in user's own invitation to an event, or null when they are not invited. It has
+ * the token of their RSVP link.
+ */
+export async function fetchMyInvitation(eventId: string): Promise<Invitation | null> {
+  const response = await fetch(`/api/events/${encodeURIComponent(eventId)}/invitations/me`)
+  if (!response.ok) throw await toApiError(response)
+  return ((await response.json()) as { invitation: Invitation | null }).invitation
+}
+
 export async function removeInvitation(eventId: string, invitationId: string): Promise<void> {
   const response = await fetch(`${invitationsUrl(eventId)}/${encodeURIComponent(invitationId)}`, {
     method: 'DELETE',

@@ -1,7 +1,7 @@
-import { and, asc, count, desc, eq, gt, ilike, lte, or, sql, type SQL } from 'drizzle-orm'
+import { and, asc, count, desc, eq, gt, ilike, inArray, lte, or, sql, type SQL } from 'drizzle-orm'
 import type { EventStatus } from '../schemas/events-schema.js'
 import { db } from './index.js'
-import { events, type Event, type NewEvent } from './schema.js'
+import { events, invitations, type Event, type NewEvent } from './schema.js'
 
 export type EventUpdate = Partial<
   Omit<NewEvent, 'id' | 'shareToken' | 'hostId' | 'createdAt' | 'updatedAt'>
@@ -45,20 +45,20 @@ function statusCondition(status: EventStatus, now: Date): SQL {
 const escapeLike = (text: string): string => text.replace(/[\\%_]/g, '\\$&')
 
 /**
- * One page of the events a user hosts, and how many events match the filter in total.
+ * One page of the events in `scope`, and how many of them match the filter in total.
  *
  * What is happening now or next comes first: ongoing and upcoming events in the order they
  * start, then past events from the most recent back. Plain date order would open the list on
  * the oldest past events and push a newly created one pages away.
  */
-export async function findEventsPageByHostId(
-  hostId: string,
+async function findEventsPage(
+  scope: SQL,
   filter: EventFilter,
   page: { limit: number; offset: number },
   now: Date,
 ): Promise<{ events: Event[]; total: number }> {
   const where = and(
-    eq(events.hostId, hostId),
+    scope,
     filter.status && statusCondition(filter.status, now),
     filter.isSample === undefined ? undefined : eq(events.isSample, filter.isSample),
     filter.search ? ilike(events.title, `%${escapeLike(filter.search)}%`) : undefined,
@@ -88,6 +88,62 @@ export async function findEventsPageByHostId(
   return { events: rows, total: matching?.total ?? 0 }
 }
 
+/** How many events in `scope` there are, in total and by status. */
+async function countEventsInScope(scope: SQL, now: Date): Promise<EventStatusCounts> {
+  const [row] = await db
+    .select({
+      all: count(),
+      upcoming: sql<number>`count(*) filter (where ${statusCondition('upcoming', now)})::int`,
+      ongoing: sql<number>`count(*) filter (where ${statusCondition('ongoing', now)})::int`,
+      past: sql<number>`count(*) filter (where ${statusCondition('past', now)})::int`,
+    })
+    .from(events)
+    .where(scope)
+  return row ?? { all: 0, upcoming: 0, ongoing: 0, past: 0 }
+}
+
+/** One page of the events a user hosts: see `findEventsPage`. */
+export async function findEventsPageByHostId(
+  hostId: string,
+  filter: EventFilter,
+  page: { limit: number; offset: number },
+  now: Date,
+): Promise<{ events: Event[]; total: number }> {
+  return findEventsPage(eq(events.hostId, hostId), filter, page, now)
+}
+
+/**
+ * The events a user is going to: those where an invitation in their account is accepted. That
+ * is an invitation they accepted, a registration the host accepted, or a host attending their
+ * own event. An invitation is in the account with the invited email (invitations-repo.ts).
+ */
+const attendedBy = (userId: string): SQL =>
+  inArray(
+    events.id,
+    db
+      .select({ eventId: invitations.eventId })
+      .from(invitations)
+      .where(and(eq(invitations.userId, userId), eq(invitations.status, 'accepted'))),
+  )
+
+/** One page of the events a user is going to: see `attendedBy` and `findEventsPage`. */
+export async function findAttendingEventsPage(
+  userId: string,
+  filter: EventFilter,
+  page: { limit: number; offset: number },
+  now: Date,
+): Promise<{ events: Event[]; total: number }> {
+  return findEventsPage(attendedBy(userId), filter, page, now)
+}
+
+/** How many events a user is going to, in total and by status. */
+export async function countAttendingEventsByStatus(
+  userId: string,
+  now: Date,
+): Promise<EventStatusCounts> {
+  return countEventsInScope(attendedBy(userId), now)
+}
+
 /**
  * The events a user can see in the list of all events: the public ones, and their own. A
  * private event is for its invited guests only, who get to it through their invitation link.
@@ -104,33 +160,7 @@ export async function findAllEventsPage(
   page: { limit: number; offset: number },
   now: Date,
 ): Promise<{ events: Event[]; total: number }> {
-  const where = and(
-    visibleTo(viewerId),
-    filter.status && statusCondition(filter.status, now),
-    filter.isSample === undefined ? undefined : eq(events.isSample, filter.isSample),
-    filter.search ? ilike(events.title, `%${escapeLike(filter.search)}%`) : undefined,
-  )
-
-  const isPast = statusCondition('past', now)
-
-  const [rows, [matching]] = await Promise.all([
-    db
-      .select()
-      .from(events)
-      .where(where)
-      .orderBy(
-        asc(isPast),
-        asc(sql`case when ${isPast} then null else ${events.startsAt} end`),
-        desc(events.startsAt),
-        asc(events.id),
-      )
-      .limit(page.limit)
-      .offset(page.offset),
-
-    db.select({ total: count() }).from(events).where(where),
-  ])
-
-  return { events: rows, total: matching?.total ?? 0 }
+  return findEventsPage(visibleTo(viewerId), filter, page, now)
 }
 
 /**
@@ -140,31 +170,12 @@ export async function countAllEventsByStatus(
   viewerId: string,
   now: Date,
 ): Promise<EventStatusCounts> {
-  const [row] = await db
-    .select({
-      all: count(),
-      upcoming: sql<number>`count(*) filter (where ${statusCondition('upcoming', now)})::int`,
-      ongoing: sql<number>`count(*) filter (where ${statusCondition('ongoing', now)})::int`,
-      past: sql<number>`count(*) filter (where ${statusCondition('past', now)})::int`,
-    })
-    .from(events)
-    .where(visibleTo(viewerId))
-
-  return row ?? { all: 0, upcoming: 0, ongoing: 0, past: 0 }
+  return countEventsInScope(visibleTo(viewerId), now)
 }
 
 /** How many events a user hosts, in total and by status. */
 export async function countEventsByStatus(hostId: string, now: Date): Promise<EventStatusCounts> {
-  const [row] = await db
-    .select({
-      all: count(),
-      upcoming: sql<number>`count(*) filter (where ${statusCondition('upcoming', now)})::int`,
-      ongoing: sql<number>`count(*) filter (where ${statusCondition('ongoing', now)})::int`,
-      past: sql<number>`count(*) filter (where ${statusCondition('past', now)})::int`,
-    })
-    .from(events)
-    .where(eq(events.hostId, hostId))
-  return row ?? { all: 0, upcoming: 0, ongoing: 0, past: 0 }
+  return countEventsInScope(eq(events.hostId, hostId), now)
 }
 
 export async function findEventByShareToken(shareToken: string): Promise<Event | undefined> {

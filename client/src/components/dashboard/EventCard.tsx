@@ -1,5 +1,6 @@
-import { CalendarDays, MapPin, DollarSign, UserGroup } from 'lucide-react'
+import { CalendarDays, MapPin, DollarSign, Lock, UserGroup } from 'lucide-react'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 
 type EventStatus = 'Upcoming' | 'Ongoing' | 'Past'
 
@@ -13,10 +14,14 @@ interface Event {
   location: string
   status: EventStatus
   image: string
+  /** Left out for an event that is not from the API; only `false` marks it private. */
+  isPublic?: boolean
 }
 
 interface EventCardProps {
   event: Event
+  /** Whether the signed-in user hosts the event, which decides who the Private badge says can see it. */
+  hostedByYou?: boolean
 }
 
 const statusStyles: Record<EventStatus, string> = {
@@ -25,7 +30,7 @@ const statusStyles: Record<EventStatus, string> = {
   Past: 'bg-purple-100 text-purple-700',
 }
 
-export default function EventCard({ event }: EventCardProps) {
+export default function EventCard({ event, hostedByYou = true }: EventCardProps) {
   return (
     <div className="group overflow-hidden rounded-xl border border-indigo-100 bg-white shadow-sm transition hover:-translate-y-1 hover:shadow-lg">
       <div className="relative h-32 overflow-hidden">
@@ -34,6 +39,27 @@ export default function EventCard({ event }: EventCardProps) {
           alt={event.title}
           className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
         />
+
+        {/* A private event is by invitation only: listed for its host and its guests alone. */}
+        {event.isPublic === false && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              {/* Focusable, so that the tooltip also opens from the keyboard. */}
+              <span
+                tabIndex={0}
+                className="absolute left-3 top-3 inline-flex cursor-default items-center gap-1 rounded-full bg-slate-900/75 px-3 py-1 text-xs font-semibold text-white"
+              >
+                <Lock size={12} aria-hidden="true" />
+                Private
+              </span>
+            </TooltipTrigger>
+            <TooltipContent>
+              {hostedByYou
+                ? 'This event is only visible to you'
+                : 'Only the invited guests can see this event'}
+            </TooltipContent>
+          </Tooltip>
+        )}
 
         <span
           className={`absolute right-3 top-3 rounded-full px-3 py-1 text-xs font-semibold ${statusStyles[event.status]}`}

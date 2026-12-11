@@ -34,10 +34,12 @@ import {
   deleteEvent,
   fetchEvent,
   fetchAllEvents,
+  fetchAttendingEvents,
   fetchMyEvents,
   toDashboardEvent,
   type ApiEventStatus,
   type EventList,
+  type EventListQuery,
   updateEvent,
 } from '@/lib/events'
 import { inviteGuests } from '@/lib/invitations'
@@ -51,6 +53,16 @@ import {
   tabsOf,
   type SidebarPage,
 } from './dashboardRoutes'
+
+/** The sidebar pages that list events, each from its own request. */
+type ListView = 'Dashboard' | 'My Events' | 'Attending'
+const isListView = (page: string): page is ListView =>
+  page === 'Dashboard' || page === 'My Events' || page === 'Attending'
+const listFetchers: Record<ListView, (query: EventListQuery) => Promise<EventList>> = {
+  Dashboard: fetchAllEvents,
+  'My Events': fetchMyEvents,
+  Attending: fetchAttendingEvents,
+}
 
 /** The sidebar's links, in order. Each is a page of its own, with its own URL. */
 const sidebarLinks: { page: SidebarPage; icon: ReactNode }[] = [
@@ -113,8 +125,8 @@ export default function EventsDashboard({ account }: { account: User }) {
   // Which list of events is loaded: "Dashboard" has all of the user's events, sample events
   // included; "My Events" only has the ones the user created. It is also where the pages that
   // are opened from a list (details, edit) go back to.
-  const [eventsView, setEventsView] = useState<'Dashboard' | 'My Events'>(
-    selection === 'My Events' ? 'My Events' : 'Dashboard',
+  const [eventsView, setEventsView] = useState<ListView>(
+    isListView(selection) ? selection : 'Dashboard',
   )
   const [detailsLoaded, setDetailsLoaded] = useState<{
     key: string
@@ -143,10 +155,10 @@ export default function EventsDashboard({ account }: { account: User }) {
   const [currentPage, setCurrentPage] = useState(1)
   // Arriving on a list page shows that list, from its first page. "My Events" has no status
   // cards to show or change a filter with, so it lists everything.
-  if ((selection === 'Dashboard' || selection === 'My Events') && selection !== eventsView) {
+  if (isListView(selection) && selection !== eventsView) {
     setEventsView(selection)
     setCurrentPage(1)
-    if (selection === 'My Events') setStatusFilter('All')
+    if (selection !== 'Dashboard') setStatusFilter('All')
   }
   const [showSuccessModal, setShowSuccessModal] = useState(false)
   // What else there is to say in that modal: what became of the guests of a new event.
@@ -191,8 +203,7 @@ export default function EventsDashboard({ account }: { account: User }) {
       search: searchQuery || undefined,
     }
 
-    const request =
-      eventsView === 'Dashboard' ? fetchAllEvents(requestOptions) : fetchMyEvents(requestOptions)
+    const request = listFetchers[eventsView](requestOptions)
 
     request
       .then((list) => {
@@ -562,7 +573,7 @@ export default function EventsDashboard({ account }: { account: User }) {
 
         {/* "Dashboard" and "My Events" both list the user's events; only the first has the
             status cards above the list. */}
-        {selection === 'Dashboard' || selection === 'My Events' ? (
+        {isListView(selection) ? (
           <div>
             {/* Statistics */}
             {selection === 'Dashboard' && (
@@ -630,8 +641,8 @@ export default function EventsDashboard({ account }: { account: User }) {
               <div className="mb-4 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <h2 className="text-xl font-extrabold tracking-tight">
-                    {selection === 'My Events'
-                      ? 'My Events'
+                    {selection !== 'Dashboard'
+                      ? selection
                       : statusFilter === 'All'
                         ? 'All Events'
                         : statusFilter === 'Past'
@@ -641,7 +652,9 @@ export default function EventsDashboard({ account }: { account: User }) {
                   <p className="mt-1 text-sm text-slate-500">
                     {selection === 'My Events'
                       ? 'The events you created, starting with what is on now and next.'
-                      : "Keep track of what's happening next."}
+                      : selection === 'Attending'
+                        ? "The events you're going to, starting with what is on now and next."
+                        : "Keep track of what's happening next."}
                   </p>
                 </div>
 
@@ -699,7 +712,7 @@ export default function EventsDashboard({ account }: { account: User }) {
                       onClick={() => openEventDetails(event)}
                       className="cursor-pointer transition duration-200 hover:-translate-y-1"
                     >
-                      <EventCard event={event} />
+                      <EventCard event={event} hostedByYou={event.hostId === account.id} />
                     </div>
                   ))}
                 </div>
@@ -708,13 +721,19 @@ export default function EventsDashboard({ account }: { account: User }) {
                   <CalendarDays size={36} className="mx-auto mb-3 text-slate-300" />
 
                   <h3 className="font-semibold text-slate-700">
-                    {unfiltered ? 'No events yet' : 'No events found'}
+                    {!unfiltered
+                      ? 'No events found'
+                      : selection === 'Attending'
+                        ? "You're not going to any events yet"
+                        : 'No events yet'}
                   </h3>
 
                   <p className="mt-1 text-sm text-slate-500">
-                    {unfiltered
-                      ? 'Events you create will show up here.'
-                      : 'Try another search term or filter.'}
+                    {!unfiltered
+                      ? 'Try another search term or filter.'
+                      : selection === 'Attending'
+                        ? 'Events show up here once you accept an invitation, or a host accepts your registration.'
+                        : 'Events you create will show up here.'}
                   </p>
                 </div>
               )}

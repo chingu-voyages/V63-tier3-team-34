@@ -191,6 +191,23 @@ export async function fetchMyEvents(query: EventListQuery): Promise<EventList> {
 }
 
 /**
+ * One page of the events the signed-in user is going to: those where an invitation in their
+ * account is accepted, whoever hosts them. Same ordering, paging, filter and search as above.
+ */
+export async function fetchAttendingEvents(query: EventListQuery): Promise<EventList> {
+  const params = new URLSearchParams({
+    page: String(query.page),
+    pageSize: String(query.pageSize),
+  })
+  if (query.status) params.set('status', query.status)
+  if (query.search) params.set('search', query.search)
+
+  const response = await fetch(`/api/events/attending?${params}`)
+  if (!response.ok) throw await toApiError(response)
+  return (await response.json()) as EventList
+}
+
+/**
  * One event by its id, fresh from the server. Resolves to `null` when no event has that id (any
  * more) and rejects when the request fails for another reason.
  */

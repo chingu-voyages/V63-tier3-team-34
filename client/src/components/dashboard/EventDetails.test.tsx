@@ -10,6 +10,7 @@ import {
 import {
   attendOwnEvent,
   fetchEventInvitations,
+  fetchMyInvitation,
   inviteGuests,
   removeInvitation,
   resendInvitationEmail,
@@ -27,6 +28,7 @@ vi.mock('@/lib/invitations', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/invitations')>()),
   attendOwnEvent: vi.fn(),
   fetchEventInvitations: vi.fn(),
+  fetchMyInvitation: vi.fn(),
   inviteGuests: vi.fn(),
   removeInvitation: vi.fn(),
   resendInvitationEmail: vi.fn(),
@@ -131,6 +133,7 @@ beforeEach(() => {
   writeText.mockClear()
   vi.mocked(fetchEventRegistrations).mockClear()
   vi.mocked(fetchMyRegistration).mockClear()
+  vi.mocked(fetchMyInvitation).mockReset().mockResolvedValue(null)
   Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
 })
 
@@ -540,6 +543,46 @@ describe('registration requests', () => {
     renderAs({ event: { ...event, isPublic: true, status: 'Past' } })
     expect(await screen.findByText('This event has ended')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Register for Event' })).toBeNull()
+  })
+
+  it('shows an invited guest their invitation instead of registering', async () => {
+    vi.mocked(fetchMyInvitation).mockResolvedValue({ ...alan, email: visitor.email })
+    renderAs({})
+    expect(await screen.findByText("You're invited")).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Your Invitation' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Respond to invitation' }).getAttribute('href')).toBe(
+      `${window.location.origin}/rsvp/${alan.token}`,
+    )
+    expect(screen.queryByRole('button', { name: 'Register for Event' })).toBeNull()
+    expect(screen.queryByText('Event Registration')).toBeNull()
+    expect(fetchMyInvitation).toHaveBeenCalledExactlyOnceWith(event.id)
+  })
+
+  it('shows a guest of a private event that they are going, and lets them change it', async () => {
+    vi.mocked(fetchMyInvitation).mockResolvedValue({ ...grace, email: visitor.email })
+    renderAs({ event: { ...event, isPublic: false, status: 'Upcoming' } })
+    expect(await screen.findByText("You're going")).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Change your answer' })).toBeTruthy()
+  })
+
+  it('offers no way to answer once the event is over', async () => {
+    vi.mocked(fetchMyInvitation).mockResolvedValue({ ...edsger, email: visitor.email })
+    renderAs({ event: { ...event, isPublic: true, status: 'Past' } })
+    expect(await screen.findByText('You declined')).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'Change your answer' })).toBeNull()
+  })
+
+  it('does not offer to register before it knows whether the visitor is invited', async () => {
+    vi.mocked(fetchMyInvitation).mockReturnValue(new Promise(() => {}))
+    renderAs({})
+    await waitFor(() => expect(fetchMyRegistration).toHaveBeenCalled())
+    expect(screen.getByRole('button', { name: 'Checking registration...' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Register for Event' })).toBeNull()
+  })
+
+  it('does not ask the host for their own invitation', () => {
+    renderAs({ currentUser: ada, isHost: true })
+    expect(fetchMyInvitation).not.toHaveBeenCalled()
   })
 
   it('reloads the guest list when the host accepts a request', async () => {
