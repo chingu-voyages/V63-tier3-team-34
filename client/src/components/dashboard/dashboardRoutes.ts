@@ -17,9 +17,9 @@ export const DASHBOARD_PATH = '/eventdashboard'
 const sidebarPaths = {
   Dashboard: '',
   'My Events': '/my-events',
-  'My Invitations': '/invitations',
   Attending: '/attending',
   'Create Event': '/create',
+  'Email Templates': '/email-templates',
   Analytics: '/analytics',
   Financial: '/financial',
   Settings: '/settings',

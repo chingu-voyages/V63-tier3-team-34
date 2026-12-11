@@ -29,7 +29,7 @@ const phone = z
   .nullable()
 
 /** The zone the invitation email shows the event's date in. The host's browser knows it. */
-const timeZone = z
+export const timeZone = z
   .string({ error: 'timeZone must be a string' })
   .max(64, { error: 'timeZone must be an IANA time zone, e.g. America/New_York' })
   .refine(isTimeZone, { error: 'timeZone must be an IANA time zone, e.g. America/New_York' })

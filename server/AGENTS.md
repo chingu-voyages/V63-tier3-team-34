@@ -35,6 +35,10 @@ If you are an AI assistant reading this: treat it as the complete API. Do not us
 | `GET`    | `/api/invitations/:token`                        | A guest views their invitation     | `200` + invitation and event |
 | `PATCH`  | `/api/invitations/:token`                        | A guest accepts or declines        | `200` + invitation and event |
 | `POST`   | `/api/uploads`                                   | Upload an image (login needed)     | `201` + the image's URL      |
+| `GET`    | `/api/email-templates/invitation`                | Get the host's invitation email    | `200` + template             |
+| `PUT`    | `/api/email-templates/invitation`                | Save the host's invitation email   | `200` + template             |
+| `DELETE` | `/api/email-templates/invitation`                | Back to the built-in email         | `204`, no body               |
+| `POST`   | `/api/email-templates/invitation/preview`        | See an email before saving it      | `200` + the email            |
 
 Things that do **not** exist:
 
@@ -790,6 +794,78 @@ Response `200`: the same shape as `GET /api/invitations/:token`, with the new `s
 
 Errors: `400` if validation fails, `404` if no invitation has that token, `409` if the event is not taking responses or is full. Show the `error` text of a `409` to the guest.
 
+### `GET /api/email-templates/invitation`
+
+The logged-in user's own invitation email: the subject and message their guests get, for every event they invite people to. **Login needed.** A user who has not saved one has `template: null`, and their guests get the built-in email.
+
+Response `200`:
+
+```json
+{
+  "template": {
+    "subject": "Come along, {{name}}!",
+    "body": "Hi {{name}},\n\nIt would be **great** to see you.",
+    "updatedAt": "2026-12-02T00:00:00.000Z"
+  },
+  "default": {
+    "subject": "{{name}}, you're invited to {{event}}",
+    "body": "Hi {{name}},\n\nI'd love for you to join me at **{{event}}** on {{date}}. Let me know if you can make it!"
+  },
+  "placeholders": ["name", "event", "date"]
+}
+```
+
+- `default` is a template to start from, for a user who has none. It is not what their guests get until it is saved.
+- `placeholders` are the names that can go in double braces, `{{name}}`, in the subject and the body. Spaces inside the braces are allowed: `{{ name }}`.
+  - `{{name}}` is the guest's first name, or `there` when the invitation has none ("Hi {{name}}," reads "Hi there,").
+  - `{{event}}` is the event's title.
+  - `{{date}}` is when the event starts, in the host's time zone (the `timeZone` sent when inviting), e.g. `Tuesday, December 1, 2026 at 6:00 PM EST`.
+- The `body` is GitHub-flavoured Markdown, rendered with [`marked`](https://marked.js.org): headings, bold, italic, strikethrough, links (bare URLs too), images (`![alt](https://…)`, shown no wider than the email), lists, quotes, code, tables and rules. A single line break stays a line break. HTML in it is kept as HTML. An image needs a full `https://` address that mail programs can reach: an image from [`POST /api/uploads`](#post-apiuploads) has one, but in development it is on `localhost`, which only the preview can show.
+- The `subject` is plain text on one line.
+- **What a template cannot change:** after the message, every invitation email says who invites the guest to which event, when and where, and carries the guest's link with the note under it. A template only replaces the greeting at the top and the subject.
+
+Errors: `401` if nobody is logged in.
+
+### `PUT /api/email-templates/invitation`
+
+Saves the logged-in user's invitation email, in place of the one they had. **Login needed.** It is used for every invitation they send from then on, also when emailing a guest again.
+
+Request body:
+
+```json
+{ "subject": "Come along, {{name}}!", "body": "Hi {{name}},\n\nIt would be **great** to see you." }
+```
+
+- `subject` is required, trimmed, 1 to 150 characters.
+- `body` is required, trimmed, 1 to 5000 characters of Markdown.
+- A placeholder that does not exist, such as `{{venue}}`, is refused with `400`, so that it never reaches a guest as it was typed.
+
+Response `200`: the same object as `GET`, with the saved `template`.
+
+Errors: `401` if nobody is logged in, `400` if a field is missing, empty, too long or has an unknown placeholder.
+
+### `DELETE /api/email-templates/invitation`
+
+Deletes the logged-in user's template: their guests get the built-in email again. **Login needed.** Deleting when there is no template is no error.
+
+Response `204` with no body. Errors: `401` if nobody is logged in.
+
+### `POST /api/email-templates/invitation/preview`
+
+The email a guest would get with a template, without saving or sending anything. **Login needed.** It is built by the same code as the real email, for a made-up guest named Alex and a made-up event a week from now.
+
+Request body: `subject` and `body` as for `PUT`, checked the same way, and optionally `timeZone` as when inviting.
+
+Response `200`:
+
+```json
+{ "subject": "Come along, Alex!", "html": "<div ...>...</div>", "text": "Hi Alex,\n\n..." }
+```
+
+Show `html` in a sandboxed `<iframe srcdoc>`: it is a whole email, with its own styles. The guest's link is left out of a preview: its button leads nowhere.
+
+Errors: `401` if nobody is logged in, `400` as for `PUT`.
+
 ### `POST /api/uploads`
 
 Uploads an image file and returns the URL it is stored at. **Needs a login.** Uploading does not change any event: send the returned `url` as the `imageUrl` of `POST /api/events` or `PATCH /api/events/:id` afterwards.
@@ -963,11 +1039,11 @@ How the create-event form maps to the API:
 
 Update this file whenever an endpoint or a validation rule changes. The source of truth is:
 
-- Routes: `src/app.ts`, `src/routes/auth.ts`, `src/routes/events.ts`, `src/routes/invitations.ts`, `src/routes/uploads.ts`, `src/routes/health.ts`
+- Routes: `src/app.ts`, `src/routes/auth.ts`, `src/routes/events.ts`, `src/routes/invitations.ts`, `src/routes/email-templates.ts`, `src/routes/uploads.ts`, `src/routes/health.ts`
 - Which routes need a login: the ones with `requireAuth` (`src/middleware/require-auth.ts`)
-- Input validation: `src/schemas/events-schema.ts`, `src/schemas/invitations-schema.ts`, `src/schemas/auth-schema.ts`
+- Input validation: `src/schemas/events-schema.ts`, `src/schemas/invitations-schema.ts`, `src/schemas/email-templates-schema.ts`, `src/schemas/auth-schema.ts`
 - Business rules: `src/services/events-service.ts`, `src/services/invitations-service.ts`, `src/services/auth-service.ts`, `src/services/uploads-service.ts`
-- Invitation emails: what they say in `src/mail/invitation-email.ts`, how they are sent in `src/mail/index.ts`
+- Invitation emails: what they say in `src/mail/invitation-email.ts`, the hosts' own templates in `src/mail/email-template.ts` and `src/mail/markdown.ts`, how they are sent in `src/mail/index.ts`
 - Uploaded images: which files are accepted in `src/storage/image-type.ts`, where they are kept in `src/storage/index.ts`
 - GitHub and Google specifics: `src/auth/oauth-providers.ts`
 - Error responses: `src/middleware/error-handler.ts`

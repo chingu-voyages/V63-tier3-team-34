@@ -1,4 +1,4 @@
-import { startTransition, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { startTransition, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import {
   CalendarDays,
@@ -25,8 +25,8 @@ import EventCard, { EventCardSkeleton } from './EventCard'
 import CreateEvent from './CreateEvent'
 import type { EventData, InvitedGuest } from './CreateEvent'
 import EventDetails, { EventDetailsSkeleton } from './EventDetails'
-import MyInvitations from './Invitations'
-import type { Event, InvitationResponse } from '../../types/event'
+import EmailTemplates from './EmailTemplates'
+import type { Event } from '../../types/event'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { useAuth, type User } from '@/lib/auth'
 import {
@@ -68,9 +68,9 @@ const listFetchers: Record<ListView, (query: EventListQuery) => Promise<EventLis
 const sidebarLinks: { page: SidebarPage; icon: ReactNode }[] = [
   { page: 'Dashboard', icon: <LayoutDashboard size={19} /> },
   { page: 'My Events', icon: <Calendar size={19} /> },
-  { page: 'My Invitations', icon: <Mail size={19} /> },
   { page: 'Attending', icon: <Users size={19} /> },
   { page: 'Create Event', icon: <Plus size={19} /> },
+  { page: 'Email Templates', icon: <Mail size={19} /> },
   { page: 'Analytics', icon: <ChartNoAxesCombined size={19} /> },
   { page: 'Financial', icon: <CircleDollarSign size={19} /> },
   { page: 'Settings', icon: <Settings size={19} /> },
@@ -163,22 +163,10 @@ export default function EventsDashboard({ account }: { account: User }) {
   const [showSuccessModal, setShowSuccessModal] = useState(false)
   // What else there is to say in that modal: what became of the guests of a new event.
   const [savedNote, setSavedNote] = useState('')
-  // The ids of the events this user is invited to. The API cannot list those yet, so there are
-  // none and "My Invitations" stays empty.
-  const [invitationIds, setInvitationIds] = useState<string[]>([])
-
   // Who is checked in, by invitation id, and since when. The server does not store check-ins
   // yet, so they last as long as this page is open.
   const [checkIns, setCheckIns] = useState<Record<string, string>>({})
 
-  // Attendees are still local data with numeric ids (the API's invitations are not used here
-  // yet), so the signed-in account answers invitations under a stand-in id.
-  const user = {
-    id: 428,
-    firstName: account.firstName,
-    lastName: account.lastName,
-    email: account.email,
-  }
   const fullName = `${account.firstName} ${account.lastName}`.trim()
 
   // What is being asked for. The events on screen belong to it once `loaded` has the same key,
@@ -397,53 +385,12 @@ export default function EventsDashboard({ account }: { account: User }) {
     console.log('Event creation cancelled')
   }
 
-  const handleInvitationResponse = (eventId: string, response: InvitationResponse) => {
-    // Create an attendee object using the current user's information.
-    const attendee = {
-      id: user.id,
-      firstName: user.firstName,
-      lastName: user.lastName,
-      email: user.email,
-      status: response,
-    }
-
-    // Update the event's attendee array.
-    setEvents((prevEvents) =>
-      prevEvents.map((event) => {
-        if (event.id !== eventId) return event
-
-        const existingAttendees = event.attendees ?? []
-
-        // Check whether this user is already an attendee.
-        const alreadyAttending = existingAttendees.some(
-          (existingAttendee) => existingAttendee.id === user.id,
-        )
-
-        return {
-          ...event,
-          attendees: alreadyAttending
-            ? existingAttendees.map((existingAttendee) =>
-                existingAttendee.id === user.id ? attendee : existingAttendee,
-              )
-            : [...existingAttendees, attendee],
-        }
-      }),
-    )
-
-    // Remove the event from the user's invitations.
-    setInvitationIds((prevIds) => prevIds.filter((id) => id !== eventId))
-  }
-
   // Check a guest in, or out again
   const handleToggleCheckIn = (invitationId: string) => {
     setCheckIns(({ [invitationId]: checkedInAt, ...others }) =>
       checkedInAt ? others : { ...others, [invitationId]: new Date().toISOString() },
     )
   }
-
-  const invitedEvents = useMemo(() => {
-    return events.filter((event) => invitationIds.includes(event.id))
-  }, [events, invitationIds])
 
   // Where the events on screen sit in the whole list
   const startIndex = (currentPage - 1) * EVENTS_PER_PAGE
@@ -795,15 +742,8 @@ export default function EventsDashboard({ account }: { account: User }) {
             </section>
           </div>
         ) : null}
-        {/* My Invitations */}
-        {selection === 'My Invitations' && (
-          <MyInvitations
-            events={invitedEvents}
-            userId={user.id}
-            onResponseChange={handleInvitationResponse}
-            onViewEvent={openEventDetails}
-          />
-        )}
+        {/* Email Templates */}
+        {selection === 'Email Templates' && <EmailTemplates />}
 
         {/* Event Details, and its edit form: both need the event loaded first. */}
         {onEventPage && detailsState === 'loading' && (

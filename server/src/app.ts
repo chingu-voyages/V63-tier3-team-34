@@ -4,6 +4,7 @@ import express from 'express'
 import { config } from './config.js'
 import { errorHandler, notFound } from './middleware/error-handler.js'
 import { authRouter } from './routes/auth.js'
+import { emailTemplatesRouter } from './routes/email-templates.js'
 import { eventsRouter } from './routes/events.js'
 import { healthRouter } from './routes/health.js'
 import { eventInvitationsRouter, invitationsRouter } from './routes/invitations.js'
@@ -22,6 +23,7 @@ app.get('/api', (_req, res) => {
 
 app.use('/api/health', healthRouter)
 app.use('/api/auth', authRouter)
+app.use('/api/email-templates', emailTemplatesRouter)
 app.use('/api/events/:id/invitations', eventInvitationsRouter)
 app.use('/api/events', eventsRouter)
 app.use('/api/invitations', invitationsRouter)

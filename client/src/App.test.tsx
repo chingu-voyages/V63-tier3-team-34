@@ -1041,7 +1041,7 @@ describe('App', () => {
     expect(window.location.pathname).toBe('/demo')
     expect(screen.getByRole('heading', { level: 1, name: 'Events Dashboard' })).toBeTruthy()
     // A guest has no events and no account: the navigation and the profile are not there.
-    for (const page of ['Dashboard', 'My Events', 'My Invitations', 'Analytics']) {
+    for (const page of ['Dashboard', 'My Events', 'Email Templates', 'Analytics']) {
       expect(screen.queryByText(page)).toBeNull()
     }
     expect(screen.queryByRole('button', { name: 'Open navigation' })).toBeNull()
@@ -1471,8 +1471,8 @@ describe('App', () => {
       )
       fireEvent.click(screen.getByRole('link', { name: 'Create Event' }))
       expect(path()).toBe('/eventdashboard/create')
-      fireEvent.click(screen.getByRole('link', { name: 'My Invitations' }))
-      expect(path()).toBe('/eventdashboard/invitations')
+      fireEvent.click(screen.getByRole('link', { name: 'Email Templates' }))
+      expect(path()).toBe('/eventdashboard/email-templates')
       unmount()
 
       // Loaded straight from the address bar.

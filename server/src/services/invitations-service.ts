@@ -1,3 +1,4 @@
+import * as emailTemplatesRepo from '../db/email-templates-repo.js'
 import * as invitationsRepo from '../db/invitations-repo.js'
 import type { InvitationWithEvent } from '../db/invitations-repo.js'
 import type { Event, Invitation, User } from '../db/schema.js'
@@ -75,8 +76,11 @@ async function emailNewInvitations(
     }
     if (toEmail.length === 0) return invitations
 
+    const template = await emailTemplatesRepo.findEmailTemplate(host.id)
     await mailer.send(
-      toEmail.map((invitation) => buildInvitationEmail({ invitation, event, host, timeZone })),
+      toEmail.map((invitation) =>
+        buildInvitationEmail({ invitation, event, host, timeZone, template }),
+      ),
     )
     const emailed = await invitationsRepo.markInvitationsEmailed(
       toEmail.map((invitation) => invitation.id),
@@ -147,7 +151,8 @@ export async function sendInvitationEmail(
   }
 
   try {
-    await mailer.send([buildInvitationEmail({ invitation, event, host, timeZone })])
+    const template = await emailTemplatesRepo.findEmailTemplate(host.id)
+    await mailer.send([buildInvitationEmail({ invitation, event, host, timeZone, template })])
   } catch (err) {
     console.error(`Could not email invitation ${invitation.id}`, err)
     throw new HttpError(502, 'The email could not be sent. Try again later')
