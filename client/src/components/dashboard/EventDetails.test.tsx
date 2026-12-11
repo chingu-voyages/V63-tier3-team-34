@@ -137,7 +137,7 @@ describe('the guest list on the event page', () => {
 
     const row = rowOf('grace@example.com')
     expect(row.textContent).toContain('grace@example.com · +1 555 010 0199')
-    expect(within(row).getByText('Signed in')).toBeTruthy()
+    expect(within(row).getByText('Has an account')).toBeTruthy()
     expect(within(row).queryByText('Email not sent')).toBeNull()
   })
 
@@ -148,7 +148,7 @@ describe('the guest list on the event page', () => {
     // The email is the name and the line under it, and its first letter stands in for initials.
     expect(within(row).getAllByText('alan@example.com')).toHaveLength(2)
     expect(within(row).getByText('A')).toBeTruthy()
-    expect(within(row).queryByText('Signed in')).toBeNull()
+    expect(within(row).queryByText('Has an account')).toBeNull()
   })
 
   it('offers to send the email or copy the link only for a guest who can still answer', async () => {
@@ -230,6 +230,20 @@ describe('the guest list on the event page', () => {
       'grace@example.com is already invited to this event.',
     )
     expect(screen.getByText('3 Total')).toBeTruthy()
+  })
+
+  it('does not let the host invite themselves', async () => {
+    renderDetails()
+    await screen.findByText('Grace Hopper')
+    fireEvent.click(screen.getByRole('button', { name: 'Invite guest' }))
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: ' Ada@Example.com' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send invitation' }))
+
+    const dialog = screen.getByRole('dialog')
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(
+      'That is your own email address. You are hosting this event, so you cannot invite yourself.',
+    )
+    expect(inviteGuests).not.toHaveBeenCalled()
   })
 
   it('sends the email again and takes the notice off the guest', async () => {

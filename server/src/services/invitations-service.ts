@@ -90,6 +90,11 @@ export async function inviteGuests(
   { guests, timeZone }: InviteGuestsInput,
 ): Promise<{ invitations: Invitation[]; alreadyInvited: string[] }> {
   const event = await eventsService.getEventForHost(eventId, host.id)
+  // Both are lower-cased. Nothing is invited when the host is on the list: the client leaves
+  // them out, so this is a request that went wrong.
+  if (guests.some((guest) => guest.email === host.email)) {
+    throw new HttpError(400, 'You cannot invite yourself to your own event')
+  }
   const created = await invitationsRepo.createInvitations(eventId, guests)
   const invitations = await emailNewInvitations(created, event, host, timeZone)
 
@@ -164,7 +169,9 @@ export async function getInvitationByToken(token: string): Promise<InvitationWit
  * A guest accepts or declines. They can change their answer as often as they like.
  *
  * `userId` is the account of a guest who is signed in while answering. The invitation is then
- * attached to that account, unless it already belongs to one: the first account stays.
+ * attached to that account, unless it already belongs to one: the first account stays. An
+ * invitation to the email of a user is in that user's account from the start, so this is for a
+ * guest who has their account under another email.
  */
 export async function answerInvitation(
   token: string,

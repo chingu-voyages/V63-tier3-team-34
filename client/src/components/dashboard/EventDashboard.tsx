@@ -272,9 +272,15 @@ export default function EventsDashboard({ account }: { account: User }) {
   // Invites the guests that were put on the list of a new event, and returns what to tell the
   // host about it. Never rejects: by now the event is saved, and a failure here must not look
   // like a failed save, which the form would offer to repeat, creating the event twice.
-  const inviteListedGuests = async (eventId: string, guests: InvitedGuest[]): Promise<string> => {
+  const inviteListedGuests = async (eventId: string, listed: InvitedGuest[]): Promise<string> => {
+    // The form keeps the host off the list, but a list that was filled in before signing in
+    // (the guest demo) can have them on it. The server would refuse the whole list for it.
+    const own = account.email.toLowerCase()
+    const guests = listed.filter((guest) => guest.email.toLowerCase() !== own)
+    const selfNote =
+      guests.length < listed.length ? ' Your own email address was left out: you are the host.' : ''
     // No request at all for an event without guests.
-    if (guests.length === 0) return ''
+    if (guests.length === 0) return selfNote.trim()
     try {
       const { invitations } = await inviteGuests(
         eventId,
@@ -288,9 +294,9 @@ export default function EventsDashboard({ account }: { account: User }) {
       const count = (n: number) => (n === 1 ? '1 guest' : `${n} guests`)
       const notEmailed = invitations.filter((invitation) => !invitation.emailSentAt).length
       if (notEmailed === 0) {
-        return `${count(invitations.length)} ${invitations.length === 1 ? 'was' : 'were'} emailed an invitation.`
+        return `${count(invitations.length)} ${invitations.length === 1 ? 'was' : 'were'} emailed an invitation.${selfNote}`
       }
-      return `${count(invitations.length)} ${invitations.length === 1 ? 'is' : 'are'} invited, but ${notEmailed === invitations.length ? 'the emails' : `${notEmailed} of the emails`} could not be sent. Send them again from the Attendees section of the event.`
+      return `${count(invitations.length)} ${invitations.length === 1 ? 'is' : 'are'} invited, but ${notEmailed === invitations.length ? 'the emails' : `${notEmailed} of the emails`} could not be sent. Send them again from the Attendees section of the event.${selfNote}`
     } catch {
       return 'The event is saved, but its guests could not be invited. Invite them again from the Attendees section of the event.'
     }
@@ -906,7 +912,12 @@ export default function EventsDashboard({ account }: { account: User }) {
 
         {/* Create Event */}
         {selection === 'Create Event' && (
-          <CreateEvent draft={draft ?? undefined} onSave={handleCreate} onCancel={handleCancel} />
+          <CreateEvent
+            draft={draft ?? undefined}
+            hostEmail={account.email}
+            onSave={handleCreate}
+            onCancel={handleCancel}
+          />
         )}
       </main>
       {/* Event Saved Success Modal */}

@@ -56,6 +56,8 @@ interface CreateEditEventProps {
    * was picked is not uploaded: it is handed to `onSave` as a file.
    */
   signedOut?: boolean
+  /** The email of the signed-in host, who cannot be put on their own guest list. */
+  hostEmail?: string
   /**
    * Saves the event. While the promise is pending the form shows that it is saving; when it
    * rejects, the form stays open and shows why (the messages of an `ApiError`).
@@ -106,6 +108,7 @@ export default function CreateEvent({
   initialEvent,
   draft,
   signedOut = false,
+  hostEmail,
   onSave,
   onCancel,
 }: CreateEditEventProps) {
@@ -360,6 +363,9 @@ export default function CreateEvent({
 
   // Add the guest from the dialog to the list. Returns why not, when that is the case.
   const addGuest = (guest: InvitedGuest): string | void => {
+    if (hostEmail && guest.email === hostEmail.toLowerCase()) {
+      return 'That is your own email address. You are hosting this event, so you cannot invite yourself.'
+    }
     if (invitedGuests.some((invited) => invited.email === guest.email)) {
       return `${guest.email} is already on the list.`
     }

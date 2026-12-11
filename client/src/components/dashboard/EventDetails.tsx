@@ -148,7 +148,7 @@ export default function EventDetails({
     status: responseOf[invitation.status],
     checkedInAt: checkIns[invitation.id] ?? null,
     token: invitation.token,
-    signedIn: invitation.userId !== null,
+    hasAccount: invitation.userId !== null,
     // Only worth saying while the guest can still answer: an email to a guest who has answered
     // is not missed, and the made-up guests of the sample events were never emailed.
     emailMissing: invitation.status === 'pending' && invitation.emailSentAt === null,
@@ -196,6 +196,10 @@ export default function EventDetails({
 
   // Invite the guest from the dialog. The server emails them their link.
   const handleInvite = async (guest: GuestDetails) => {
+    // The server refuses it too; this says so before anything is sent.
+    if (guest.email === currentUser.email.toLowerCase()) {
+      return 'That is your own email address. You are hosting this event, so you cannot invite yourself.'
+    }
     const result = await inviteGuests(eventId, [
       {
         email: guest.email,
@@ -1112,11 +1116,11 @@ export default function EventDetails({
                         </>
                       )}
 
-                      {/* Answered while signed in to an account */}
-                      {attendee.signedIn && (
+                      {/* The invited email is that of a user, or the guest answered signed in */}
+                      {attendee.hasAccount && (
                         <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700">
                           <UserCheck size={14} />
-                          Signed in
+                          Has an account
                         </span>
                       )}
 

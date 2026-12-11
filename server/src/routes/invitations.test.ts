@@ -222,6 +222,16 @@ describe('POST /api/events/:id/invitations', () => {
     expect(res.body.alreadyInvited).toEqual(['alan@example.com'])
   })
 
+  it('does not let the host invite themselves, and then invites nobody', async () => {
+    const res = await invite({
+      guests: [{ email: 'grace@example.com' }, { email: ' Ada@Example.com ' }],
+    })
+    expect(res.status).toBe(400)
+    expect(res.body).toEqual({ error: 'You cannot invite yourself to your own event' })
+    expect(createInvitations).not.toHaveBeenCalled()
+    expect(mailer.send).not.toHaveBeenCalled()
+  })
+
   it('emails every new guest their own link', async () => {
     vi.mocked(createInvitations).mockResolvedValue([invitation, alan])
     const before = Date.now()

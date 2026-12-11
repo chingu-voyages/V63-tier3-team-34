@@ -414,6 +414,15 @@ describe('the guests of a new event', () => {
     expect(screen.getByText('1 to invite')).toBeTruthy()
   })
 
+  it('cannot include the host', async () => {
+    renderNew({ hostEmail: 'Ada@example.com' })
+    invite({ email: 'ada@EXAMPLE.com' })
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'That is your own email address. You are hosting this event, so you cannot invite yourself.',
+    )
+    expect(screen.getByText('No guests invited yet.')).toBeTruthy()
+  })
+
   it('can be taken off the list again', async () => {
     renderNew()
     invite({ first: 'Grace', last: 'Hopper', email: 'grace@example.com' })

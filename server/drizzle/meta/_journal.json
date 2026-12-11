@@ -57,6 +57,13 @@
       "when": 1796884315924,
       "tag": "0007_add_invitation_phone_user_email",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796963842964,
+      "tag": "0008_attach_invitations_to_users_by_email",
+      "breakpoints": true
     }
   ]
 }

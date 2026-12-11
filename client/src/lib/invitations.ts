@@ -14,7 +14,10 @@ export interface Invitation {
   /** The secret in the guest's personal link. Only the host and the guest ever see it. */
   token: string
   respondedAt: string | null
-  /** The account of a guest who was signed in when they answered. */
+  /**
+   * The account the invitation is in: the user with the invited email, or else the account a
+   * guest was signed in to when they answered. `null` when there is neither.
+   */
   userId: string | null
   /** When the invitation email last went out. `null` when none was sent. */
   emailSentAt: string | null

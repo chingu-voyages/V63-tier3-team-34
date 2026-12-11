@@ -593,6 +593,55 @@ describe('App', () => {
     expect(screen.getByRole('button', { name: 'Remove alan@example.com' })).toBeTruthy()
   })
 
+  it('keeps the host off the guest list of their own event', async () => {
+    const fetchMock = stubServer(ada, [])
+    window.history.replaceState({}, '', '/eventdashboard')
+    const { container } = render(<App />)
+    await startEventWithGuests(container, [])
+    fireEvent.click(screen.getByRole('button', { name: 'Invite guest' }))
+    const dialog = screen.getByRole('dialog', { name: 'Invite a guest' })
+    type(within(dialog).getByLabelText('Email'), ada.email)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add guest' }))
+    expect((await within(dialog).findByRole('alert')).textContent).toBe(
+      'That is your own email address. You are hosting this event, so you cannot invite yourself.',
+    )
+    expect(fetchMock.mock.calls.some(([url]) => url.includes('/invitations'))).toBe(false)
+  })
+
+  it('leaves the host out of a guest list that was filled in before they signed in', async () => {
+    // The guest demo cannot know who will sign in, so the list may hold the host themselves.
+    await saveEventDraft(
+      {
+        title: 'Launch Party',
+        description: '',
+        date: '2999-03-04',
+        time: '18:30',
+        location: 'HQ',
+        eventType: 'Workshop',
+        invitedGuests: [
+          { firstName: 'Ada', lastName: '', email: ada.email, phone: '' },
+          { firstName: 'Grace', lastName: '', email: 'grace@example.com', phone: '' },
+        ],
+      },
+      null,
+    )
+    const fetchMock = stubServer(ada, [])
+    window.history.replaceState({}, '', '/eventdashboard')
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Save Event' }))
+
+    const saved = await screen.findByRole('dialog', { name: 'Event Saved Successfully!' })
+    expect(
+      within(saved).getByText(
+        '1 guest was emailed an invitation. Your own email address was left out: you are the host.',
+      ),
+    ).toBeTruthy()
+    const invited = fetchMock.mock.calls.find(([url]) => url.endsWith('/invitations'))!
+    expect(JSON.parse(invited[1]!.body as string).guests).toEqual([
+      { email: 'grace@example.com', firstName: 'Grace', lastName: null, phone: null },
+    ])
+  })
+
   it('says so when the guests of a new event are invited but could not be emailed', async () => {
     stubServer(ada, [], { emailsFail: true })
     window.history.replaceState({}, '', '/eventdashboard')

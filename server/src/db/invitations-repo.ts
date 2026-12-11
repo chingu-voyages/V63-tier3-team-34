@@ -1,6 +1,13 @@
 import { and, asc, count, eq, gte, inArray, ne } from 'drizzle-orm'
 import { db } from './index.js'
-import { events, invitations, type Event, type Invitation, type NewInvitation } from './schema.js'
+import {
+  events,
+  invitations,
+  users,
+  type Event,
+  type Invitation,
+  type NewInvitation,
+} from './schema.js'
 
 export type NewGuest = Pick<NewInvitation, 'email' | 'firstName' | 'lastName' | 'phone'>
 
@@ -19,14 +26,38 @@ export interface InvitationState extends InvitationWithEvent {
   otherAcceptedCount: number
 }
 
-/** Invites the guests who are not invited to the event yet and returns only those. */
+/**
+ * Invites the guests who are not invited to the event yet and returns only those.
+ *
+ * A guest whose email is that of a user gets the invitation in that account straight away
+ * (`userId`). Both emails are lower-cased, and a user's is verified by their login provider.
+ * Someone who creates their account later gets theirs then (users-repo.ts).
+ */
 export async function createInvitations(
   eventId: string,
   guests: NewGuest[],
 ): Promise<Invitation[]> {
+  if (guests.length === 0) return []
+  const accounts = await db
+    .select({ id: users.id, email: users.email })
+    .from(users)
+    .where(
+      inArray(
+        users.email,
+        guests.map((guest) => guest.email),
+      ),
+    )
+  const userIdByEmail = new Map(accounts.map((account) => [account.email, account.id]))
+
   return db
     .insert(invitations)
-    .values(guests.map((guest) => ({ ...guest, eventId })))
+    .values(
+      guests.map((guest) => ({
+        ...guest,
+        eventId,
+        userId: userIdByEmail.get(guest.email) ?? null,
+      })),
+    )
     .onConflictDoNothing({ target: [invitations.eventId, invitations.email] })
     .returning()
 }
