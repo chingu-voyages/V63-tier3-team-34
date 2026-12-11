@@ -831,6 +831,7 @@ Response `200`:
 ```
 
 - `templates` are sorted by `name`. `[]` for a user who has none.
+- **The first template is given:** the first time a user asks for their templates, they get one named `Default invitation`, with the `default` subject and body, unless they already have templates. It is theirs to change or delete; it is given once and not again after they delete it.
 - `name` is what the host calls the template, to tell theirs apart. Guests never see it. Two templates may have the same name.
 - `default` is a subject and body to start a new template from. It is not a template: nobody is emailed with it until it is saved as one. Its picture is a file of the client, `client/public/images.jpg`, linked at the client's address (`CLIENT_ORIGIN`).
 - `maxTemplates` is how many templates one user can have.

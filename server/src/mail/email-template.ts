@@ -45,6 +45,9 @@ export const DEFAULT_TEMPLATE_IMAGE_URL = `${config.clientOrigin}/images.jpg`
  * rewrite. Guests who are invited without a template get the built-in email
  * (invitation-email.ts).
  */
+/** The name of the template every host is given to start with (db/email-templates-repo.ts). */
+export const FIRST_TEMPLATE_NAME = 'Default invitation'
+
 export const DEFAULT_INVITATION_TEMPLATE = {
   subject: "{{name}}, you're invited to {{event}}",
   body: [

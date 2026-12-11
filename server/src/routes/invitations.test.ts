@@ -61,6 +61,7 @@ const host: User = {
   firstName: 'Ada',
   lastName: 'Lovelace',
   avatarUrl: null,
+  defaultTemplateGiven: false,
   createdAt: new Date('2026-11-01T00:00:00Z'),
   updatedAt: new Date('2026-11-01T00:00:00Z'),
 }

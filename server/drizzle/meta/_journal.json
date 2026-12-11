@@ -78,6 +78,13 @@
       "when": 1796974665402,
       "tag": "0010_multiple_email_templates",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796976647299,
+      "tag": "0011_add_user_default_template_given",
+      "breakpoints": true
     }
   ]
 }

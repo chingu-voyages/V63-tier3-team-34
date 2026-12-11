@@ -44,6 +44,7 @@ const user: User = {
   firstName: 'Ada',
   lastName: 'Lovelace',
   avatarUrl: 'https://avatars.example.com/ada.png',
+  defaultTemplateGiven: false,
   createdAt: new Date('2026-11-01T00:00:00Z'),
   updatedAt: new Date('2026-11-02T00:00:00Z'),
 }

@@ -5,6 +5,7 @@ import type { EmailTemplate, User } from '../db/schema.js'
 import { HttpError } from '../errors/http-error.js'
 import {
   DEFAULT_INVITATION_TEMPLATE,
+  FIRST_TEMPLATE_NAME,
   MAX_TEMPLATES_PER_HOST,
   placeholderNames,
 } from '../mail/email-template.js'
@@ -34,9 +35,21 @@ export interface EmailTemplateList {
   aiEnabled: boolean
 }
 
-export async function listEmailTemplates(userId: string): Promise<EmailTemplateList> {
+/**
+ * The host's templates. A host who asks for the first time is given one to start with, the
+ * default under the name "Default invitation": that way there is always something to pick when
+ * inviting, and something to look at on the Email Templates page. It is theirs to change or
+ * delete, and is not given again.
+ */
+export async function listEmailTemplates(user: User): Promise<EmailTemplateList> {
+  if (!user.defaultTemplateGiven) {
+    await emailTemplatesRepo.giveFirstEmailTemplate(user.id, {
+      name: FIRST_TEMPLATE_NAME,
+      ...DEFAULT_INVITATION_TEMPLATE,
+    })
+  }
   return {
-    templates: (await emailTemplatesRepo.findEmailTemplates(userId)).map(toApi),
+    templates: (await emailTemplatesRepo.findEmailTemplates(user.id)).map(toApi),
     default: DEFAULT_INVITATION_TEMPLATE,
     placeholders: placeholderNames,
     maxTemplates: MAX_TEMPLATES_PER_HOST,
