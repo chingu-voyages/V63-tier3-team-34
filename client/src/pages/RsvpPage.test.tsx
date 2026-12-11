@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '@/App'
 import type { User } from '@/lib/auth'
@@ -158,13 +158,21 @@ describe('the page behind a guest link', () => {
     type(/Phone number/, '+1 555 010 0199')
     fireEvent.click(screen.getByRole('button', { name: 'Accept' }))
 
-    expect((await screen.findByRole('status')).textContent).toBe(
-      'You are going. The host has your answer.',
+    // The form makes way for the answer, which is where the keyboard is taken.
+    const heading = await screen.findByRole('heading', { name: 'You are going' })
+    expect(document.activeElement).toBe(heading)
+    expect(screen.getByRole('status').textContent).toBe(
+      'The host has your answer and is expecting you.',
     )
     expect(answers(fetchMock)).toEqual([
       { status: 'accepted', firstName: 'Grace', lastName: 'Hopper', phone: '+1 555 010 0199' },
     ])
-    expect(screen.getByRole('heading', { name: 'Change your answer' })).toBeTruthy()
+    const answer = within(screen.getByRole('region', { name: 'You are going' }))
+    expect(answer.getByText('Grace Hopper')).toBeTruthy()
+    expect(answer.getByText('+1 555 010 0199')).toBeTruthy()
+    expect(answer.getByText('grace@example.com')).toBeTruthy()
+    expect(screen.queryByLabelText('First name')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull()
   })
 
   it('declines, and lets the guest change their mind', async () => {
@@ -172,25 +180,66 @@ describe('the page behind a guest link', () => {
     open()
     await screen.findByRole('heading', { level: 1, name: 'Annual Holiday Gala' })
     fireEvent.click(screen.getByRole('button', { name: 'Decline' }))
-    expect((await screen.findByRole('status')).textContent).toBe(
-      'You declined. The host has your answer.',
+    expect(await screen.findByRole('heading', { name: 'You declined' })).toBeTruthy()
+    expect(screen.getByRole('status').textContent).toBe(
+      'The host has your answer and knows you cannot come.',
     )
 
+    fireEvent.click(screen.getByRole('button', { name: 'Change my answer' }))
+    expect(screen.getByRole('heading', { name: 'Change your answer' })).toBeTruthy()
+    expect(document.activeElement).toBe(screen.getByLabelText('First name'))
     fireEvent.click(screen.getByRole('button', { name: 'Accept' }))
-    await waitFor(() =>
-      expect(screen.getByRole('status').textContent).toBe(
-        'You are going. The host has your answer.',
-      ),
-    )
+
+    expect(await screen.findByRole('heading', { name: 'You are going' })).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'You declined' })).toBeNull()
     expect(answers(fetchMock)).toMatchObject([{ status: 'declined' }, { status: 'accepted' }])
   })
 
   it('shows the answer a guest gave before', async () => {
     stubServer({ invitation: { ...pending, status: 'accepted', phone: '555 0100' } })
     open()
-    expect(await screen.findByText('You are going. The host has your answer.')).toBeTruthy()
-    expect(screen.getByRole('heading', { name: 'Change your answer' })).toBeTruthy()
+    const heading = await screen.findByRole('heading', { name: 'You are going' })
+    // Nothing was swapped on the way here, so the page does not start in the middle.
+    expect(document.activeElement).not.toBe(heading)
+    expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Change my answer' }))
     expect(value(/Phone number/)).toBe('555 0100')
+  })
+
+  it('keeps the answer when the guest thinks better of changing it', async () => {
+    const { fetchMock } = stubServer({
+      invitation: { ...pending, status: 'accepted', lastName: 'Hopper' },
+    })
+    open()
+    fireEvent.click(await screen.findByRole('button', { name: 'Change my answer' }))
+    type('Last name', 'Murray')
+    fireEvent.click(screen.getByRole('button', { name: 'Keep my answer' }))
+
+    const heading = screen.getByRole('heading', { name: 'You are going' })
+    expect(document.activeElement).toBe(heading)
+    expect(screen.getByText('Grace Hopper')).toBeTruthy()
+    expect(answers(fetchMock)).toEqual([])
+    // What was typed over the answer is gone the next time round.
+    fireEvent.click(screen.getByRole('button', { name: 'Change my answer' }))
+    expect(value('Last name')).toBe('Hopper')
+  })
+
+  it('stays on the form when a changed answer is refused', async () => {
+    stubServer({
+      invitation: { ...pending, status: 'declined' },
+      refuse: { status: 409, error: 'This event is full' },
+    })
+    open()
+    fireEvent.click(await screen.findByRole('button', { name: 'Change my answer' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Accept' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('This event is full')
+    expect(screen.getByRole('heading', { name: 'Change your answer' })).toBeTruthy()
+
+    // Giving up on the change leaves the answer as it was, without the error.
+    fireEvent.click(screen.getByRole('button', { name: 'Keep my answer' }))
+    expect(screen.getByRole('heading', { name: 'You declined' })).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('offers a guest who is not signed in to sign in, and to come back to this page', async () => {
@@ -246,6 +295,18 @@ describe('the page behind a guest link', () => {
       { status: 'declined', firstName: 'Grace', lastName: 'Hopper', phone: '' },
     ])
     expect(screen.queryByRole('button', { name: 'Add to my account' })).toBeNull()
+  })
+
+  it('says why next to the answer when it cannot be added to the account', async () => {
+    const { state } = stubServer({ user: ada, invitation: { ...pending, status: 'accepted' } })
+    open()
+    const add = await screen.findByRole('button', { name: 'Add to my account' })
+    state.unreachable = 1
+    fireEvent.click(add)
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Could not save your answer. Check your connection and try again.',
+    )
+    expect(screen.getByRole('heading', { name: 'You are going' })).toBeTruthy()
   })
 
   it('says so when the invitation is in the account of someone else', async () => {
@@ -306,6 +367,19 @@ describe('the page behind a guest link', () => {
     ).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Accept' })).toHaveProperty('disabled', true)
     expect(screen.getByRole('button', { name: 'Decline' })).toHaveProperty('disabled', true)
+  })
+
+  it('shows an answer that can no longer be changed', async () => {
+    stubServer({
+      invitation: { ...pending, status: 'accepted' },
+      event: { ...gala, rsvpEnabled: false },
+    })
+    open()
+    expect(await screen.findByRole('heading', { name: 'You are going' })).toBeTruthy()
+    expect(
+      screen.getByText('The host is not taking changes for this event at the moment.'),
+    ).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Change my answer' })).toBeNull()
   })
 
   it('says so when the link does not work', async () => {

@@ -147,11 +147,27 @@ function Invitation({
   const [phone, setPhone] = useState(initial.invitation.phone ?? '')
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
+  // An answered invitation shows the answer; the form comes back when the guest asks for it.
+  const [editing, setEditing] = useState(false)
   // Which of the two buttons sent the form.
   const chosen = useRef<InvitationAnswer['status']>('accepted')
 
   const start = new Date(event.startsAt)
   const answered = invitation.status !== 'pending'
+  const going = invitation.status === 'accepted'
+  const showForm = !answered || editing
+  const name = `${invitation.firstName ?? ''} ${invitation.lastName ?? ''}`.trim()
+
+  // When the guest swaps the form for the answer or back, what they were on is gone from the
+  // page, so the keyboard and screen readers are taken to what replaced it.
+  const answerHeading = useRef<HTMLHeadingElement>(null)
+  const firstField = useRef<HTMLInputElement>(null)
+  const swapped = useRef(false)
+  useEffect(() => {
+    if (!swapped.current) return
+    swapped.current = false
+    ;(showForm ? firstField : answerHeading).current?.focus()
+  }, [showForm])
   const inThisAccount = user !== null && invitation.userId === user.id
   const inAnotherAccount = invitation.userId !== null && !inThisAccount
 
@@ -161,6 +177,10 @@ function Invitation({
     setError('')
     try {
       setCurrent(await answerInvitation(token, { status, firstName, lastName, phone }))
+      if (showForm) {
+        swapped.current = true
+        setEditing(false)
+      }
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) onGone()
       else {
@@ -174,6 +194,22 @@ function Invitation({
       setSending(false)
     }
   }
+
+  /** Back to the answer as it stands, dropping what was typed over it. */
+  const keepAnswer = () => {
+    setFirstName(invitation.firstName ?? '')
+    setLastName(invitation.lastName ?? '')
+    setPhone(invitation.phone ?? '')
+    setError('')
+    swapped.current = true
+    setEditing(false)
+  }
+
+  const errorNote = error && (
+    <p role="alert" className="text-sm text-destructive">
+      {error}
+    </p>
+  )
 
   return (
     <div className="overflow-hidden rounded-[18px] border border-border bg-card shadow-sm">
@@ -221,114 +257,172 @@ function Invitation({
           )}
         </div>
 
-        {answered && (
-          <p
-            role="status"
-            className={`flex items-center gap-2 rounded-lg px-4 py-3 text-sm font-medium ${
-              invitation.status === 'accepted'
-                ? 'bg-green-50 text-green-800'
-                : 'bg-slate-100 text-slate-700'
+        {showForm ? (
+          <form
+            className="flex flex-col gap-4"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void send(chosen.current)
+            }}
+          >
+            <h2 className="text-base font-semibold">
+              {answered ? 'Change your answer' : 'Will you be there?'}
+            </h2>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid gap-1.5">
+                <Label htmlFor={`${id}-first`}>First name</Label>
+                <Input
+                  id={`${id}-first`}
+                  ref={firstField}
+                  value={firstName}
+                  onChange={(e) => setFirstName(e.target.value)}
+                  maxLength={100}
+                  autoComplete="given-name"
+                />
+              </div>
+              <div className="grid gap-1.5">
+                <Label htmlFor={`${id}-last`}>Last name</Label>
+                <Input
+                  id={`${id}-last`}
+                  value={lastName}
+                  onChange={(e) => setLastName(e.target.value)}
+                  maxLength={100}
+                  autoComplete="family-name"
+                />
+              </div>
+            </div>
+
+            <div className="grid gap-1.5">
+              <Label htmlFor={`${id}-phone`}>
+                Phone number <span className="font-normal text-muted-foreground">(optional)</span>
+              </Label>
+              <Input
+                id={`${id}-phone`}
+                type="tel"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                maxLength={30}
+                // What the server accepts: digits with an optional +, spaces, dots, dashes, brackets.
+                pattern="\+?[\d\s().\-]*\d[\d\s().\-]*"
+                title="Digits, with an optional + in front, spaces, dots, dashes and brackets"
+                autoComplete="tel"
+              />
+            </div>
+
+            <p className="text-sm text-muted-foreground">
+              Invited as <span className="font-medium text-foreground">{invitation.email}</span>
+            </p>
+
+            {!event.rsvpEnabled && (
+              <p className="rounded-lg bg-slate-100 px-4 py-3 text-sm text-slate-700">
+                The host is not taking answers for this event at the moment.
+              </p>
+            )}
+
+            {errorNote}
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Button
+                type="submit"
+                variant="success"
+                disabled={sending || !event.rsvpEnabled}
+                onClick={() => (chosen.current = 'accepted')}
+              >
+                <CheckCircle2 />
+                Accept
+              </Button>
+              <Button
+                type="submit"
+                variant="outline"
+                disabled={sending || !event.rsvpEnabled}
+                onClick={() => (chosen.current = 'declined')}
+              >
+                <XCircle />
+                Decline
+              </Button>
+            </div>
+
+            {answered && (
+              <Button type="button" variant="ghost" disabled={sending} onClick={keepAnswer}>
+                Keep my answer
+              </Button>
+            )}
+          </form>
+        ) : (
+          <section
+            aria-labelledby={`${id}-answer`}
+            className={`flex flex-col items-center gap-4 rounded-xl border px-5 py-7 text-center ${
+              going ? 'border-green-200 bg-green-50' : 'border-slate-200 bg-slate-50'
             }`}
           >
-            {invitation.status === 'accepted' ? (
-              <CheckCircle2 className="size-4 shrink-0" />
+            <span
+              className={`grid size-14 place-items-center rounded-full ${
+                going ? 'bg-green-100 text-green-700' : 'bg-slate-200 text-slate-600'
+              }`}
+            >
+              {going ? <CheckCircle2 className="size-8" /> : <XCircle className="size-8" />}
+            </span>
+
+            <div>
+              <h2
+                id={`${id}-answer`}
+                ref={answerHeading}
+                tabIndex={-1}
+                className={`text-xl font-bold tracking-tight outline-none ${
+                  going ? 'text-green-900' : 'text-slate-900'
+                }`}
+              >
+                {going ? 'You are going' : 'You declined'}
+              </h2>
+              <p
+                role="status"
+                className={`mt-1 text-sm ${going ? 'text-green-800' : 'text-slate-600'}`}
+              >
+                {going
+                  ? 'The host has your answer and is expecting you.'
+                  : 'The host has your answer and knows you cannot come.'}
+              </p>
+            </div>
+
+            <dl className="grid w-full grid-cols-[auto_1fr] gap-x-4 gap-y-1 rounded-lg bg-white/70 px-4 py-3 text-left text-sm text-slate-900">
+              {name && (
+                <>
+                  <dt className="text-slate-500">Name</dt>
+                  <dd className="font-medium break-words">{name}</dd>
+                </>
+              )}
+              {invitation.phone && (
+                <>
+                  <dt className="text-slate-500">Phone</dt>
+                  <dd className="font-medium break-words">{invitation.phone}</dd>
+                </>
+              )}
+              <dt className="text-slate-500">Email</dt>
+              <dd className="font-medium break-all">{invitation.email}</dd>
+            </dl>
+
+            {errorNote}
+
+            {event.rsvpEnabled ? (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setError('')
+                  swapped.current = true
+                  setEditing(true)
+                }}
+              >
+                Change my answer
+              </Button>
             ) : (
-              <XCircle className="size-4 shrink-0" />
+              <p className="text-sm text-slate-600">
+                The host is not taking changes for this event at the moment.
+              </p>
             )}
-            {invitation.status === 'accepted'
-              ? 'You are going. The host has your answer.'
-              : 'You declined. The host has your answer.'}
-          </p>
+          </section>
         )}
-
-        <form
-          className="flex flex-col gap-4"
-          onSubmit={(e) => {
-            e.preventDefault()
-            void send(chosen.current)
-          }}
-        >
-          <h2 className="text-base font-semibold">
-            {answered ? 'Change your answer' : 'Will you be there?'}
-          </h2>
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="grid gap-1.5">
-              <Label htmlFor={`${id}-first`}>First name</Label>
-              <Input
-                id={`${id}-first`}
-                value={firstName}
-                onChange={(e) => setFirstName(e.target.value)}
-                maxLength={100}
-                autoComplete="given-name"
-              />
-            </div>
-            <div className="grid gap-1.5">
-              <Label htmlFor={`${id}-last`}>Last name</Label>
-              <Input
-                id={`${id}-last`}
-                value={lastName}
-                onChange={(e) => setLastName(e.target.value)}
-                maxLength={100}
-                autoComplete="family-name"
-              />
-            </div>
-          </div>
-
-          <div className="grid gap-1.5">
-            <Label htmlFor={`${id}-phone`}>
-              Phone number <span className="font-normal text-muted-foreground">(optional)</span>
-            </Label>
-            <Input
-              id={`${id}-phone`}
-              type="tel"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              maxLength={30}
-              // What the server accepts: digits with an optional +, spaces, dots, dashes, brackets.
-              pattern="\+?[\d\s().\-]*\d[\d\s().\-]*"
-              title="Digits, with an optional + in front, spaces, dots, dashes and brackets"
-              autoComplete="tel"
-            />
-          </div>
-
-          <p className="text-sm text-muted-foreground">
-            Invited as <span className="font-medium text-foreground">{invitation.email}</span>
-          </p>
-
-          {!event.rsvpEnabled && (
-            <p className="rounded-lg bg-slate-100 px-4 py-3 text-sm text-slate-700">
-              The host is not taking answers for this event at the moment.
-            </p>
-          )}
-
-          {error && (
-            <p role="alert" className="text-sm text-destructive">
-              {error}
-            </p>
-          )}
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Button
-              type="submit"
-              variant="success"
-              disabled={sending || !event.rsvpEnabled}
-              onClick={() => (chosen.current = 'accepted')}
-            >
-              <CheckCircle2 />
-              Accept
-            </Button>
-            <Button
-              type="submit"
-              variant="outline"
-              disabled={sending || !event.rsvpEnabled}
-              onClick={() => (chosen.current = 'declined')}
-            >
-              <XCircle />
-              Decline
-            </Button>
-          </div>
-        </form>
 
         <div className="border-t border-border pt-5 text-sm">
           {user ? (
