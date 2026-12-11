@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { startTransition, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import {
   CalendarDays,
@@ -346,26 +346,33 @@ export default function EventsDashboard({ account }: { account: User }) {
     setSavedNote(await inviteListedGuests(created.id, form.invitedGuests ?? []))
     // Straight to the new event's page: in the list it sits wherever its date puts it, which
     // can be pages away, and "I saved it, where is it?" should not need a search.
-    const opened = detailsOpened + 1
-    setSelectedEvent(created)
-    // "Back to Events" from there leads to My Events, where the new event is easy to find.
-    setEventsView('My Events')
-    setStatusFilter('All')
-    setCurrentPage(1)
-    setDetailsOpened(opened)
-    // The server just returned the event, so its page is shown at once instead of a skeleton.
-    setDetailsLoaded({ key: `${created.id}|${opened}`, result: 'ready' })
-    navigate(eventPath(created.id))
-    retryLoadingEvents()
-    setShowSuccessModal(true)
+    // In one transition with the navigation, which React Router makes a transition: otherwise
+    // the success modal shows up a moment before the page changes, over the form still there.
+    startTransition(() => {
+      const opened = detailsOpened + 1
+      setSelectedEvent(created)
+      // "Back to Events" from there leads to My Events, where the new event is easy to find.
+      setEventsView('My Events')
+      setStatusFilter('All')
+      setCurrentPage(1)
+      setDetailsOpened(opened)
+      // The server just returned the event, so its page is shown at once instead of a skeleton.
+      setDetailsLoaded({ key: `${created.id}|${opened}`, result: 'ready' })
+      navigate(eventPath(created.id))
+      retryLoadingEvents()
+      setShowSuccessModal(true)
+    })
   }
 
   const handleUpdate = async (form: EventData) => {
     if (!selectedEvent) return
     await updateEvent(selectedEvent.id, toEventInput(form, selectedEvent))
-    setSavedNote('')
-    showSavedEvents()
-    setShowSuccessModal(true)
+    // Together with the navigation, as in handleCreate.
+    startTransition(() => {
+      setSavedNote('')
+      showSavedEvents()
+      setShowSuccessModal(true)
+    })
   }
 
   const handleDelete = async () => {
