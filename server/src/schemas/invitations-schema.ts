@@ -64,6 +64,9 @@ export const inviteGuestsSchema = z.object(
         guests.filter((g, i) => guests.findIndex((other) => other.email === g.email) === i),
       ),
     timeZone: timeZone.optional(),
+    // One of the host's email templates, for the email these guests get. Left out or null:
+    // the built-in email.
+    templateId: z.uuid({ error: 'templateId must be a valid UUID' }).nullable().optional(),
   },
   bodyError,
 )

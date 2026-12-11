@@ -309,7 +309,11 @@ export default function EventsDashboard({ account }: { account: User }) {
   // Invites the guests that were put on the list of a new event, and returns what to tell the
   // host about it. Never rejects: by now the event is saved, and a failure here must not look
   // like a failed save, which the form would offer to repeat, creating the event twice.
-  const inviteListedGuests = async (eventId: string, listed: InvitedGuest[]): Promise<string> => {
+  const inviteListedGuests = async (
+    eventId: string,
+    listed: InvitedGuest[],
+    templateId: string | null,
+  ): Promise<string> => {
     // The form keeps the host off the list, but a list that was filled in before signing in
     // (the guest demo) can have them on it. The server would refuse the whole list for it.
     const own = account.email.toLowerCase()
@@ -327,6 +331,7 @@ export default function EventsDashboard({ account }: { account: User }) {
           lastName: guest.lastName || null,
           phone: guest.phone || null,
         })),
+        templateId,
       )
       const count = (n: number) => (n === 1 ? '1 guest' : `${n} guests`)
       const notEmailed = invitations.filter((invitation) => !invitation.emailSentAt).length
@@ -342,7 +347,13 @@ export default function EventsDashboard({ account }: { account: User }) {
   const handleCreate = async (form: EventData) => {
     const created = toDashboardEvent(await createEvent(toEventInput(form)))
     // Before the event's page opens, so that its guest list already has them.
-    setSavedNote(await inviteListedGuests(created.id, form.invitedGuests ?? []))
+    setSavedNote(
+      await inviteListedGuests(
+        created.id,
+        form.invitedGuests ?? [],
+        form.invitationTemplateId ?? null,
+      ),
+    )
     // Straight to the new event's page: in the list it sits wherever its date puts it, which
     // can be pages away, and "I saved it, where is it?" should not need a search.
     // In one transition with the navigation, which React Router makes a transition: otherwise

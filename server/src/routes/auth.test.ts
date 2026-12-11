@@ -12,6 +12,7 @@ const config = vi.hoisted(() => ({
   gcsBucket: '',
   uploadsDir: '/tmp/uploads-not-used-by-these-tests',
   mail: { resendApiKey: '', from: '' },
+  ai: { deepseekApiKey: '', deepseekModel: 'deepseek-chat' },
   oauth: {
     github: { clientId: 'gh-id', clientSecret: 'gh-secret' },
     google: { clientId: 'google-id', clientSecret: 'google-secret' },

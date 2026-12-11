@@ -26,6 +26,7 @@ const invitation: Invitation = {
   respondedAt: null,
   userId: null,
   emailSentAt: '2026-11-25T07:08:58.120Z',
+  templateId: null,
   createdAt: '2026-11-25T07:08:57.482Z',
   updatedAt: '2026-11-25T07:08:58.120Z',
 }
@@ -55,6 +56,20 @@ describe('inviteGuests', () => {
     expect(url).toBe(`/api/events/${eventId}/invitations`)
     expect(init).toMatchObject({ ...json, method: 'POST' })
     expect(bodyOf(init)).toEqual({ guests, timeZone })
+  })
+
+  it('sends the email template the host picked, and none for the standard email', async () => {
+    const fetchMock = stub(() => Response.json({ invitations: [], alreadyInvited: [] }))
+    const guests = [{ email: 'grace@example.com' }]
+
+    await inviteGuests(eventId, guests, 'template-work')
+    expect(bodyOf(fetchMock.mock.calls[0]![1])).toEqual({
+      guests,
+      timeZone,
+      templateId: 'template-work',
+    })
+    await inviteGuests(eventId, guests, null)
+    expect(bodyOf(fetchMock.mock.calls[1]![1])).toEqual({ guests, timeZone })
   })
 
   it('rejects with the messages of the server when a guest is refused', async () => {

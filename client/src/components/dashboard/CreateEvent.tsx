@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 
 import { ApiError, EVENT_IMAGE_TYPES, eventImageProblem, uploadEventImage } from '@/lib/events'
+import EmailTemplateSelect from './EmailTemplateSelect'
 import InviteGuestDialog, { type GuestDetails } from './InviteGuestDialog'
 import { loadDraftImage, type EventDraft } from './eventDraft'
 
@@ -42,6 +43,8 @@ export interface EventData {
    * an event that exists are invited from its page.
    */
   invitedGuests?: InvitedGuest[]
+  /** Which of the host's email templates those guests get; null for the standard email. */
+  invitationTemplateId?: string | null
 }
 
 interface CreateEditEventProps {
@@ -144,6 +147,7 @@ export default function CreateEvent({
   const [isSearching, setIsSearching] = useState(false)
   const [locationSelected, setLocationSelected] = useState(Boolean(initial?.location))
   const [locationError, setLocationError] = useState('')
+  const [invitationTemplateId, setInvitationTemplateId] = useState<string | null>(null)
   const [invitedGuests, setInvitedGuests] = useState<InvitedGuest[]>(() =>
     // A draft is read back from the browser's storage, where one of an older version of this
     // form may still be waiting: its guests had no phone number.
@@ -323,6 +327,7 @@ export default function CreateEvent({
           rsvpEnabled,
           // The guests of an event that exists are not this form's business.
           ...(isEditing ? {} : { invitedGuests }),
+          ...(!isEditing && invitationTemplateId ? { invitationTemplateId } : {}),
           coordinates: selectedCoordinates ?? undefined,
         },
         signedOut ? imageFile : null,
@@ -750,6 +755,15 @@ export default function CreateEvent({
                         ? 'The invitations are emailed once you have signed in and saved the event.'
                         : 'The invitations are emailed when you save the event.'}
                     </p>
+
+                    {/* Which email they get. A visitor who is not signed in has no templates. */}
+                    {!signedOut && (
+                      <EmailTemplateSelect
+                        value={invitationTemplateId}
+                        onChange={setInvitationTemplateId}
+                        className="pt-2"
+                      />
+                    )}
                   </div>
 
                   {/* Guests to Invite */}

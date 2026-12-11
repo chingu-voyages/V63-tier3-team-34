@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
+  ArrowLeft,
   Bold,
   ImagePlus,
   Italic,
@@ -7,19 +8,27 @@ import {
   List,
   LoaderCircle,
   Mail,
-  RotateCcw,
+  Plus,
+  Sparkles,
+  Trash2,
   UserRound,
+  X,
 } from 'lucide-react'
+import AiWriteDialog from './AiWriteDialog'
 import { ApiError, EVENT_IMAGE_TYPES, eventImageProblem, uploadEventImage } from '@/lib/events'
 import {
   MAX_BODY_LENGTH,
+  MAX_NAME_LENGTH,
   MAX_SUBJECT_LENGTH,
-  fetchInvitationTemplate,
-  previewInvitationTemplate,
-  resetInvitationTemplate,
-  saveInvitationTemplate,
+  createEmailTemplate,
+  deleteEmailTemplate,
+  fetchEmailTemplates,
+  previewEmailTemplate,
+  updateEmailTemplate,
+  type EmailContent,
   type EmailPreview,
-  type InvitationTemplateState,
+  type EmailTemplate,
+  type EmailTemplateList,
 } from '@/lib/emailTemplates'
 
 // How long to wait after the last keystroke before asking for a new preview.
@@ -39,31 +48,32 @@ const messageOf = (err: unknown, fallback: string): string =>
   err instanceof ApiError ? err.messages.join(' ') : fallback
 
 /**
- * Where a host writes the invitation email their guests get: a subject and a Markdown message,
- * with {{name}} for each guest's first name. The preview next to it comes from the server, so
- * it is the email as it will be sent.
+ * Where a host writes the invitation emails their guests get. They can have several, each with
+ * a name, and pick one when inviting guests (EmailTemplateSelect.tsx).
+ *
+ * The page is a board of cards, one per template, each showing its email as a guest gets it.
+ * "New template" puts an empty card on the board. Opening a card shows its editor.
  */
 export default function EmailTemplates() {
-  const [state, setState] = useState<InvitationTemplateState | null>(null)
+  const [list, setList] = useState<EmailTemplateList | null>(null)
   const [loadFailed, setLoadFailed] = useState(false)
   const [loadAttempt, setLoadAttempt] = useState(0)
-  const [subject, setSubject] = useState('')
-  const [body, setBody] = useState('')
-  const [busy, setBusy] = useState<'saving' | 'resetting' | null>(null)
-  const [uploading, setUploading] = useState(false)
-  const imageInputRef = useRef<HTMLInputElement>(null)
-  const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
-  const bodyRef = useRef<HTMLTextAreaElement>(null)
+  // The empty cards: templates that were started but not saved yet. They only exist on this
+  // page, under an id of their own, until they are saved.
+  const [drafts, setDrafts] = useState<string[]>([])
+  const draftCount = useRef(0)
+  // The card whose editor is open: the id of a template or of a draft. Null for the board.
+  const [openId, setOpenId] = useState<string | null>(null)
+  // Whether the open template has changes that are not saved: asked about before leaving it.
+  const unsaved = useRef(false)
+  const [notice, setNotice] = useState('')
 
   useEffect(() => {
     let cancelled = false
-    fetchInvitationTemplate()
+    fetchEmailTemplates()
       .then((loaded) => {
         if (cancelled) return
-        const start = loaded.template ?? loaded.default
-        setState(loaded)
-        setSubject(start.subject)
-        setBody(start.body)
+        setList(loaded)
         setLoadFailed(false)
       })
       .catch(() => {
@@ -74,34 +84,13 @@ export default function EmailTemplates() {
     }
   }, [loadAttempt])
 
-  // The preview of what is typed, a moment after the typing stops. The answer to an older
-  // request never replaces that of a newer one.
-  const [preview, setPreview] = useState<{ key: string; email?: EmailPreview; error?: string }>()
-  const previewKey = JSON.stringify([subject, body])
-  useEffect(() => {
-    if (!state) return
-    const controller = new AbortController()
-    const timer = setTimeout(() => {
-      previewInvitationTemplate({ subject, body }, controller.signal)
-        .then((email) => setPreview({ key: previewKey, email }))
-        .catch((err: unknown) => {
-          if (controller.signal.aborted) return
-          setPreview({ key: previewKey, error: messageOf(err, 'Could not load the preview.') })
-        })
-    }, PREVIEW_DELAY_MS)
-    return () => {
-      clearTimeout(timer)
-      controller.abort()
-    }
-  }, [state, subject, body, previewKey])
-
   if (loadFailed) {
     return (
       <div
         role="alert"
         className="rounded-xl border border-dashed border-red-200 bg-white p-10 text-center"
       >
-        <h2 className="font-semibold text-slate-700">Could not load your email template</h2>
+        <h2 className="font-semibold text-slate-700">Could not load your email templates</h2>
         <p className="mt-1 text-sm text-slate-500">
           Check that the server is running, then try again.
         </p>
@@ -115,32 +104,329 @@ export default function EmailTemplates() {
       </div>
     )
   }
-  if (!state) {
+  if (!list) {
     return (
-      <section role="status" aria-label="Loading your email template">
+      <section role="status" aria-label="Loading your email templates">
         <PageHeading />
-        <div className="h-96 animate-pulse rounded-2xl bg-white shadow-sm" />
+        <div className={BOARD_CLASS}>
+          {Array.from({ length: 3 }, (_, index) => (
+            <div key={index} className="h-72 animate-pulse rounded-2xl bg-white shadow-sm" />
+          ))}
+        </div>
       </section>
     )
   }
 
-  const saved = state.template
-  const baseline = saved ?? state.default
-  const changed = subject !== baseline.subject || body !== baseline.body
-  // Without a template of their own, saving the starting one is a change too: it takes the
-  // place of the built-in email.
-  const canSave = (changed || !saved) && subject.trim() !== '' && body.trim() !== '' && !busy
+  const { templates } = list
+  const full = templates.length + drafts.length >= list.maxTemplates
+
+  const byName = (all: EmailTemplate[]) =>
+    [...all].sort((one, other) => one.name.localeCompare(other.name))
+
+  const addDraft = () => {
+    draftCount.current += 1
+    setDrafts([...drafts, `draft-${draftCount.current}`])
+    setNotice('')
+  }
+
+  const openCard = (id: string) => {
+    unsaved.current = false
+    setNotice('')
+    setOpenId(id)
+  }
+
+  const backToBoard = () => {
+    if (unsaved.current && !window.confirm('Leave this template without saving your changes?')) {
+      return
+    }
+    unsaved.current = false
+    setNotice('')
+    setOpenId(null)
+  }
+
+  const noticeLine = notice && (
+    <p role="status" className="mb-5 rounded-lg bg-green-50 p-3 text-sm text-green-700">
+      {notice}
+    </p>
+  )
+
+  // The editor of the open card
+  if (openId !== null) {
+    return (
+      <section>
+        <PageHeading>
+          <button
+            type="button"
+            onClick={backToBoard}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-100 bg-white px-4 py-2 text-sm font-semibold text-slate-600 transition hover:bg-indigo-50"
+          >
+            <ArrowLeft size={16} />
+            All templates
+          </button>
+        </PageHeading>
+
+        {noticeLine}
+
+        <TemplateEditor
+          // A fresh editor for each card: nothing typed in one shows up in another.
+          key={openId}
+          // Null for a draft, which is not among the templates: a new one.
+          template={templates.find((template) => template.id === openId) ?? null}
+          start={list.default}
+          placeholders={list.placeholders}
+          aiEnabled={list.aiEnabled}
+          onUnsavedChange={(changed) => {
+            unsaved.current = changed
+          }}
+          onSaved={(saved) => {
+            unsaved.current = false
+            setList({
+              ...list,
+              templates: byName([...templates.filter((item) => item.id !== saved.id), saved]),
+            })
+            // A draft that is saved is a template now: its empty card goes.
+            setDrafts(drafts.filter((draft) => draft !== openId))
+            setOpenId(saved.id)
+            setNotice(`“${saved.name}” is saved. Pick it when you invite guests.`)
+          }}
+          onDeleted={(deleted) => {
+            unsaved.current = false
+            setList({ ...list, templates: templates.filter((item) => item.id !== deleted.id) })
+            setOpenId(null)
+            setNotice(`“${deleted.name}” is deleted.`)
+          }}
+        />
+      </section>
+    )
+  }
+
+  // The board of cards
+  return (
+    <section>
+      <PageHeading>
+        <button
+          type="button"
+          onClick={addDraft}
+          disabled={full}
+          title={full ? `You can have at most ${list.maxTemplates} templates` : undefined}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <Plus size={16} />
+          New template
+        </button>
+      </PageHeading>
+
+      {noticeLine}
+
+      {templates.length === 0 && drafts.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-indigo-200 bg-white p-10 text-center">
+          <Mail size={36} className="mx-auto mb-3 text-slate-300" />
+          <h3 className="font-semibold text-slate-700">No templates yet</h3>
+          <p className="mx-auto mt-1 max-w-md text-sm text-slate-500">
+            Your guests get the standard invitation. Press “New template” to write your own: you can
+            make several, say one for friends and one for work, and pick one each time you invite
+            guests.
+          </p>
+        </div>
+      ) : (
+        <div className={BOARD_CLASS}>
+          {templates.map((template) => (
+            <TemplateCard
+              key={template.id}
+              template={template}
+              onOpen={() => openCard(template.id)}
+            />
+          ))}
+          {drafts.map((draft) => (
+            <DraftCard
+              key={draft}
+              onOpen={() => openCard(draft)}
+              onRemove={() => setDrafts(drafts.filter((other) => other !== draft))}
+            />
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}
+
+const BOARD_CLASS = 'grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-3'
+const CARD_CLASS =
+  'group relative flex flex-col overflow-hidden rounded-2xl bg-white transition duration-200 focus-within:ring-2 focus-within:ring-indigo-300 hover:-translate-y-1 hover:shadow-md'
+// The button with the card's name covers the whole card, so that a click anywhere opens it.
+const CARD_BUTTON_CLASS =
+  'block max-w-full truncate text-left font-bold text-slate-800 outline-none after:absolute after:inset-0'
+
+/** A saved template on the board: its email as a guest gets it, small, over its name. */
+function TemplateCard({ template, onOpen }: { template: EmailTemplate; onOpen: () => void }) {
+  // The email of this card, from the server; `failed` when it could not be had.
+  const [preview, setPreview] = useState<EmailPreview | 'failed' | null>(null)
+  useEffect(() => {
+    const controller = new AbortController()
+    previewEmailTemplate({ subject: template.subject, body: template.body }, controller.signal)
+      .then(setPreview)
+      .catch(() => {
+        if (!controller.signal.aborted) setPreview('failed')
+      })
+    return () => controller.abort()
+  }, [template.subject, template.body])
+
+  return (
+    <article className={`${CARD_CLASS} border border-indigo-100 shadow-sm`}>
+      <div className="relative h-56 overflow-hidden bg-white" aria-busy={preview === null}>
+        {preview === null ? (
+          <div className="h-full animate-pulse bg-slate-50" />
+        ) : preview === 'failed' ? (
+          // Without the email itself: what the host wrote.
+          <p className="p-4 text-xs leading-relaxed whitespace-pre-wrap text-slate-500">
+            {template.body}
+          </p>
+        ) : (
+          // The whole email at half its size. It is only to look at: clicks go to the card.
+          <iframe
+            title={`Preview of ${template.name}`}
+            sandbox=""
+            tabIndex={-1}
+            srcDoc={preview.html}
+            className="pointer-events-none absolute top-0 left-0 h-[200%] w-[200%] origin-top-left scale-50 border-0"
+          />
+        )}
+        {/* Fades the email out where the card cuts it off. */}
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-linear-to-t from-white" />
+      </div>
+
+      <div className="border-t border-slate-100 p-4">
+        <h3>
+          <button type="button" onClick={onOpen} className={CARD_BUTTON_CLASS}>
+            {template.name}
+          </button>
+        </h3>
+        <p className="mt-0.5 truncate text-xs text-slate-500">
+          {preview && preview !== 'failed' ? preview.subject : template.subject}
+        </p>
+      </div>
+    </article>
+  )
+}
+
+/** A template that was started but not saved: an empty card, to open and fill in. */
+function DraftCard({ onOpen, onRemove }: { onOpen: () => void; onRemove: () => void }) {
+  return (
+    <article className={`${CARD_CLASS} border-2 border-dashed border-indigo-200`}>
+      <div className="flex h-56 flex-col items-center justify-center gap-2 text-slate-400">
+        <Mail size={32} className="text-indigo-200" />
+        <p className="text-sm">Empty template</p>
+      </div>
+
+      <div className="border-t border-dashed border-indigo-100 p-4">
+        <h3>
+          <button type="button" onClick={onOpen} className={CARD_BUTTON_CLASS}>
+            Untitled template
+          </button>
+        </h3>
+        <p className="mt-0.5 text-xs text-slate-500">Not saved yet. Open it to write it.</p>
+      </div>
+
+      {/* Above the button that covers the card. */}
+      <button
+        type="button"
+        onClick={onRemove}
+        aria-label="Remove the empty template"
+        title="Remove"
+        className="absolute top-2 right-2 z-10 rounded-full p-1.5 text-slate-400 transition hover:bg-red-50 hover:text-red-600"
+      >
+        <X size={16} />
+      </button>
+    </article>
+  )
+}
+
+interface TemplateEditorProps {
+  /** The template to change, or null to write a new one. */
+  template: EmailTemplate | null
+  /** The subject and message a new template starts with. */
+  start: EmailContent
+  placeholders: string[]
+  /** Whether the server can write a message with AI: the button for it is only there then. */
+  aiEnabled: boolean
+  /** Told whenever there are, or no longer are, changes that are not saved. */
+  onUnsavedChange: (unsaved: boolean) => void
+  onSaved: (template: EmailTemplate) => void
+  onDeleted: (template: EmailTemplate) => void
+}
+
+/**
+ * One template: its name, a subject and a Markdown message with placeholders such as {{name}}.
+ * The preview next to it comes from the server, so it is the email as it will be sent.
+ */
+function TemplateEditor({
+  template: saved,
+  start,
+  placeholders,
+  aiEnabled,
+  onUnsavedChange,
+  onSaved,
+  onDeleted,
+}: TemplateEditorProps) {
+  const [aiOpen, setAiOpen] = useState(false)
+  const baseline = saved ?? { name: '', ...start }
+  const [name, setName] = useState(baseline.name)
+  const [subject, setSubject] = useState(baseline.subject)
+  const [body, setBody] = useState(baseline.body)
+  const [busy, setBusy] = useState<'saving' | 'deleting' | null>(null)
+  const [uploading, setUploading] = useState(false)
+  const imageInputRef = useRef<HTMLInputElement>(null)
+  const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null)
+  const bodyRef = useRef<HTMLTextAreaElement>(null)
+
+  // The preview of what is typed, a moment after the typing stops. The answer to an older
+  // request never replaces that of a newer one.
+  const [preview, setPreview] = useState<{ key: string; email?: EmailPreview; error?: string }>()
+  const previewKey = JSON.stringify([subject, body])
+  useEffect(() => {
+    const controller = new AbortController()
+    const timer = setTimeout(() => {
+      previewEmailTemplate({ subject, body }, controller.signal)
+        .then((email) => setPreview({ key: previewKey, email }))
+        .catch((err: unknown) => {
+          if (controller.signal.aborted) return
+          setPreview({ key: previewKey, error: messageOf(err, 'Could not load the preview.') })
+        })
+    }, PREVIEW_DELAY_MS)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [subject, body, previewKey])
+
+  const changed = name !== baseline.name || subject !== baseline.subject || body !== baseline.body
+  useEffect(() => {
+    onUnsavedChange(changed)
+    // Only when it flips: the parent's callback is a new function on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [changed])
+
+  // A new template can be saved as it starts, once it has a name.
+  const canSave =
+    (changed || !saved) &&
+    name.trim() !== '' &&
+    subject.trim() !== '' &&
+    body.trim() !== '' &&
+    !busy
 
   const handleSave = async () => {
     setBusy('saving')
     setNotice(null)
     try {
-      const next = await saveInvitationTemplate({ subject, body })
-      setState(next)
+      const input = { name, subject, body }
+      const next = saved
+        ? await updateEmailTemplate(saved.id, input)
+        : await createEmailTemplate(input)
       // As the server keeps them: trimmed.
-      setSubject(next.template!.subject)
-      setBody(next.template!.body)
-      setNotice({ kind: 'success', text: 'Saved. Your next invitations will use this email.' })
+      setName(next.name)
+      setSubject(next.subject)
+      setBody(next.body)
+      onSaved(next)
     } catch (err) {
       setNotice({ kind: 'error', text: messageOf(err, 'Could not save the template. Try again.') })
     } finally {
@@ -148,21 +434,25 @@ export default function EmailTemplates() {
     }
   }
 
-  const handleReset = async () => {
-    if (!window.confirm('Delete your template? Your guests will get the standard email again.')) {
+  const handleDelete = async () => {
+    if (!saved) return
+    if (
+      !window.confirm(
+        `Delete “${saved.name}”? Guests you invited with it get the standard email if you email them again.`,
+      )
+    ) {
       return
     }
-    setBusy('resetting')
+    setBusy('deleting')
     setNotice(null)
     try {
-      await resetInvitationTemplate()
-      setState({ ...state, template: null })
-      setSubject(state.default.subject)
-      setBody(state.default.body)
-      setNotice({ kind: 'success', text: 'Your guests will get the standard email again.' })
+      await deleteEmailTemplate(saved.id)
+      onDeleted(saved)
     } catch (err) {
-      setNotice({ kind: 'error', text: messageOf(err, 'Could not reset the template. Try again.') })
-    } finally {
+      setNotice({
+        kind: 'error',
+        text: messageOf(err, 'Could not delete the template. Try again.'),
+      })
       setBusy(null)
     }
   }
@@ -221,37 +511,35 @@ export default function EmailTemplates() {
   const currentPreview = preview?.key === previewKey ? preview : undefined
 
   return (
-    <section>
-      <PageHeading />
+    <>
+      <AiWriteDialog
+        open={aiOpen}
+        onOpenChange={setAiOpen}
+        currentBody={body}
+        onUse={(written) => {
+          setBody(written)
+          setNotice(null)
+        }}
+      />
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
         {/* The template */}
         <div className="rounded-2xl border border-indigo-100 bg-white p-5 shadow-sm sm:p-6">
-          <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="rounded-lg bg-indigo-100 p-2.5">
-                <Mail className="text-indigo-700" size={20} />
-              </div>
-              <div>
-                <h3 className="font-bold text-slate-800">Invitation email</h3>
-                <p className="text-xs text-slate-500">Sent to each guest you invite</p>
-              </div>
-            </div>
-            <span
-              className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                saved ? 'bg-green-100 text-green-700' : 'bg-slate-100 text-slate-600'
-              }`}
-            >
-              {saved ? 'Your template' : 'Standard email'}
-            </span>
-          </div>
-
-          {!saved && (
-            <p className="mb-5 rounded-lg bg-indigo-50 p-3 text-sm text-indigo-900">
-              Your guests get the standard invitation for now. Edit this one to your liking and save
-              it to send yours instead.
-            </p>
-          )}
+          <label htmlFor="template-name" className="mb-1.5 block text-sm font-semibold">
+            Template name
+          </label>
+          <input
+            id="template-name"
+            type="text"
+            value={name}
+            maxLength={MAX_NAME_LENGTH}
+            placeholder="e.g. Friends, Work, Family"
+            onChange={(e) => setName(e.target.value)}
+            className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100"
+          />
+          <p className="mt-1 mb-4 text-xs text-slate-500">
+            Only you see this: it is how you pick the template when inviting guests.
+          </p>
 
           <label htmlFor="template-subject" className="mb-1.5 block text-sm font-semibold">
             Subject
@@ -271,6 +559,17 @@ export default function EmailTemplates() {
               Message <span className="font-normal text-slate-500">(Markdown)</span>
             </label>
             <div className="flex flex-wrap items-center gap-1" role="toolbar" aria-label="Format">
+              {aiEnabled && (
+                <button
+                  type="button"
+                  onClick={() => setAiOpen(true)}
+                  title="Have AI write the message"
+                  className="mr-1 inline-flex items-center gap-1 rounded-md bg-gradient-to-r from-indigo-600 to-violet-600 px-2.5 py-1 text-xs font-semibold text-white shadow-sm transition hover:from-indigo-700 hover:to-violet-700"
+                >
+                  <Sparkles size={13} />
+                  Write with AI
+                </button>
+              )}
               <ToolbarButton label="Bold" onClick={() => wrapSelection('**', '**', 'bold text')}>
                 <Bold size={15} />
               </ToolbarButton>
@@ -310,17 +609,17 @@ export default function EmailTemplates() {
                   if (file) void insertImage(file)
                 }}
               />
-              {state.placeholders.map((name) => (
+              {placeholders.map((placeholder) => (
                 <button
-                  key={name}
+                  key={placeholder}
                   type="button"
-                  onClick={() => insertPlaceholder(name)}
-                  aria-label={`Insert {{${name}}}`}
-                  title={`Insert {{${name}}}: ${placeholderHelp[name] ?? ''}`}
+                  onClick={() => insertPlaceholder(placeholder)}
+                  aria-label={`Insert {{${placeholder}}}`}
+                  title={`Insert {{${placeholder}}}: ${placeholderHelp[placeholder] ?? ''}`}
                   className="ml-1 inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-1 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100"
                 >
                   <UserRound size={13} />
-                  {`{{${name}}}`}
+                  {`{{${placeholder}}}`}
                 </button>
               ))}
             </div>
@@ -339,10 +638,10 @@ export default function EmailTemplates() {
           <div className="mt-4 space-y-1.5 rounded-lg bg-slate-50 p-3 text-xs leading-relaxed text-slate-600">
             <p>Placeholders, in the subject and the message:</p>
             <ul className="list-disc space-y-0.5 pl-5">
-              {state.placeholders.map((name) => (
-                <li key={name}>
-                  <code className="font-semibold text-indigo-700">{`{{${name}}}`}</code>{' '}
-                  {placeholderHelp[name] ?? ''}
+              {placeholders.map((placeholder) => (
+                <li key={placeholder}>
+                  <code className="font-semibold text-indigo-700">{`{{${placeholder}}}`}</code>{' '}
+                  {placeholderHelp[placeholder] ?? ''}
                 </li>
               ))}
             </ul>
@@ -385,6 +684,7 @@ export default function EmailTemplates() {
               <button
                 type="button"
                 onClick={() => {
+                  setName(baseline.name)
                   setSubject(baseline.subject)
                   setBody(baseline.body)
                 }}
@@ -397,12 +697,12 @@ export default function EmailTemplates() {
             {saved && (
               <button
                 type="button"
-                onClick={handleReset}
+                onClick={handleDelete}
                 disabled={busy !== null}
                 className="ml-auto inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-semibold text-slate-500 transition hover:bg-red-50 hover:text-red-700 disabled:opacity-50"
               >
-                <RotateCcw size={15} />
-                {busy === 'resetting' ? 'Resetting…' : 'Use the standard email'}
+                <Trash2 size={15} />
+                {busy === 'deleting' ? 'Deleting…' : 'Delete template'}
               </button>
             )}
           </div>
@@ -446,17 +746,20 @@ export default function EmailTemplates() {
           )}
         </div>
       </div>
-    </section>
+    </>
   )
 }
 
-function PageHeading() {
+function PageHeading({ children }: { children?: ReactNode }) {
   return (
-    <div className="mb-6">
-      <h2 className="text-2xl font-extrabold tracking-tight">Email Templates</h2>
-      <p className="mt-1 text-sm text-slate-500">
-        Write the email your guests get when you invite them.
-      </p>
+    <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <h2 className="text-2xl font-extrabold tracking-tight">Email Templates</h2>
+        <p className="mt-1 text-sm text-slate-500">
+          Write the emails your guests get when you invite them, and pick one for each invitation.
+        </p>
+      </div>
+      {children}
     </div>
   )
 }

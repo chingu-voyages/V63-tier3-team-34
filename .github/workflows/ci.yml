@@ -189,7 +189,7 @@ jobs:
           gcloud run deploy "$APP_NAME-server" \
             --image "$SERVER_IMAGE" \
             --allow-unauthenticated \
-            --update-secrets "DATABASE_URL=$APP_NAME-database-url:latest,GITHUB_CLIENT_ID=$APP_NAME-github-client-id:latest,GITHUB_CLIENT_SECRET=$APP_NAME-github-client-secret:latest,GOOGLE_CLIENT_ID=$APP_NAME-google-client-id:latest,GOOGLE_CLIENT_SECRET=$APP_NAME-google-client-secret:latest,RESEND_API_KEY=$APP_NAME-resend-api-key:latest" \
+            --update-secrets "DATABASE_URL=$APP_NAME-database-url:latest,GITHUB_CLIENT_ID=$APP_NAME-github-client-id:latest,GITHUB_CLIENT_SECRET=$APP_NAME-github-client-secret:latest,GOOGLE_CLIENT_ID=$APP_NAME-google-client-id:latest,GOOGLE_CLIENT_SECRET=$APP_NAME-google-client-secret:latest,RESEND_API_KEY=$APP_NAME-resend-api-key:latest,DEEPSEEK_API_KEY=$APP_NAME-deepseek-api-key:latest" \
             --update-env-vars "GCS_BUCKET=$GCP_UPLOADS_BUCKET,MAIL_FROM=$MAIL_FROM" \
             "${flags[@]}" \
             --quiet

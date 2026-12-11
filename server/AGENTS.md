@@ -35,10 +35,12 @@ If you are an AI assistant reading this: treat it as the complete API. Do not us
 | `GET`    | `/api/invitations/:token`                        | A guest views their invitation     | `200` + invitation and event |
 | `PATCH`  | `/api/invitations/:token`                        | A guest accepts or declines        | `200` + invitation and event |
 | `POST`   | `/api/uploads`                                   | Upload an image (login needed)     | `201` + the image's URL      |
-| `GET`    | `/api/email-templates/invitation`                | Get the host's invitation email    | `200` + template             |
-| `PUT`    | `/api/email-templates/invitation`                | Save the host's invitation email   | `200` + template             |
-| `DELETE` | `/api/email-templates/invitation`                | Back to the built-in email         | `204`, no body               |
-| `POST`   | `/api/email-templates/invitation/preview`        | See an email before saving it      | `200` + the email            |
+| `GET`    | `/api/email-templates`                           | List the host's email templates    | `200` + templates            |
+| `POST`   | `/api/email-templates`                           | Create an email template           | `201` + template             |
+| `PATCH`  | `/api/email-templates/:templateId`               | Change an email template           | `200` + template             |
+| `DELETE` | `/api/email-templates/:templateId`               | Delete an email template           | `204`, no body               |
+| `POST`   | `/api/email-templates/preview`                   | See an email before saving it      | `200` + the email            |
+| `POST`   | `/api/email-templates/draft`                     | Have AI write a template's message | `200` + the message          |
 
 Things that do **not** exist:
 
@@ -235,6 +237,7 @@ An invitation is one guest invited to one event. Guests are known by their email
   "respondedAt": null,
   "userId": null,
   "emailSentAt": "2026-11-25T07:08:58.120Z",
+  "templateId": null,
   "createdAt": "2026-11-25T07:08:57.482Z",
   "updatedAt": "2026-11-25T07:08:58.120Z"
 }
@@ -253,6 +256,7 @@ An invitation is one guest invited to one event. Guests are known by their email
 | `respondedAt` | string or `null` | ISO 8601 date-time in UTC of the guest's answer. `null` while `pending`                                                                                                            |
 | `userId`      | string or `null` | Set by the server: the `id` of the user with the invited email, in whose account the invitation is. `null` while no user has that email                                            |
 | `emailSentAt` | string or `null` | Set by the server: when the invitation email last went out. `null` when none was sent; see [`POST /api/events/:id/invitations`](#post-apieventsidinvitations) for why that happens |
+| `templateId`  | string or `null` | Set by the server: the `id` of the host's [email template](#get-apiemail-templates) the guest is emailed with. `null` for the built-in email, also once the template was deleted   |
 | `createdAt`   | string           | ISO 8601 date-time in UTC. Set by the server                                                                                                                                       |
 | `updatedAt`   | string           | ISO 8601 date-time in UTC                                                                                                                                                          |
 | `avatarUrl`   | string or `null` | **Host endpoints only**: the profile picture of the user in `userId`, `null` when there is no such user or they have no picture. The guest endpoints leave the field out           |
@@ -650,6 +654,7 @@ Request body:
 - `email` is required for every guest. It is trimmed and lower-cased.
 - `firstName` and `lastName` are optional, trimmed and at most 100 characters; `""` and `null` both mean "no name".
 - `phone` is optional, trimmed and at most 30 characters: digits with an optional leading `+`, spaces, dots, dashes and brackets. `""` and `null` both mean "no phone number".
+- `templateId` is optional: the `id` of one of the host's [email templates](#get-apiemail-templates), for the email these guests get. Left out or `null`, they get the built-in email. It is kept on each invitation (`templateId`), so emailing a guest again sends the same email. A template that is not the host's is refused with `404` and `{ "error": "Email template not found" }`, and nobody is invited.
 - `timeZone` is optional: the IANA name of the zone the email shows the event's date in. Send the host's, `Intl.DateTimeFormat().resolvedOptions().timeZone`. Left out, the email shows the date in UTC.
 - An email that appears twice in the request counts once (the first entry wins).
 - A guest who is already invited to the event is left untouched, is not emailed again and is reported in `alreadyInvited`. This is not an error.
@@ -673,6 +678,8 @@ Response `201`:
       "respondedAt": null,
       "userId": null,
       "emailSentAt": "2026-11-25T07:08:58.120Z",
+      "templateId": null,
+      "templateId": null,
       "createdAt": "2026-11-25T07:08:57.482Z",
       "updatedAt": "2026-11-25T07:08:58.120Z"
     }
@@ -739,6 +746,7 @@ Emails a guest their invitation again: for an invitation with `emailSentAt: null
 - `:invitationId` is the `id` of the invitation.
 - The request body is optional. It can carry `timeZone`, as when inviting: `{ "timeZone": "America/New_York" }`.
 - Only guests who have not answered (`status: "pending"`) can be emailed.
+- The guest gets the same email as the first time: that of the invitation's `templateId`, or the built-in one when it is `null`.
 - The same guest can be emailed once a minute, and the limit of 100 emails per host in 24 hours applies.
 
 Response `200`: the invitation object, with the new `emailSentAt`.
@@ -794,28 +802,39 @@ Response `200`: the same shape as `GET /api/invitations/:token`, with the new `s
 
 Errors: `400` if validation fails, `404` if no invitation has that token, `409` if the event is not taking responses or is full. Show the `error` text of a `409` to the guest.
 
-### `GET /api/email-templates/invitation`
+### `GET /api/email-templates`
 
-The logged-in user's own invitation email: the subject and message their guests get, for every event they invite people to. **Login needed.** A user who has not saved one has `template: null`, and their guests get the built-in email.
+The logged-in user's email templates: invitation emails they have written, to pick from when inviting guests. **Login needed.** Guests who are invited without a template get the built-in email.
 
 Response `200`:
 
 ```json
 {
-  "template": {
-    "subject": "Come along, {{name}}!",
-    "body": "Hi {{name}},\n\nIt would be **great** to see you.",
-    "updatedAt": "2026-12-02T00:00:00.000Z"
-  },
+  "templates": [
+    {
+      "id": "5e0c1a52-9d1b-4c8e-8a3c-2f6c1f2b9e77",
+      "name": "Friends",
+      "subject": "Come along, {{name}}!",
+      "body": "Hi {{name}},\n\nIt would be **great** to see you at {{event}}.",
+      "createdAt": "2026-12-01T00:00:00.000Z",
+      "updatedAt": "2026-12-02T00:00:00.000Z"
+    }
+  ],
   "default": {
     "subject": "{{name}}, you're invited to {{event}}",
-    "body": "Hi {{name}},\n\nI'd love for you to join me at **{{event}}** on {{date}}. Let me know if you can make it!"
+    "body": "![A table set for you](http://localhost:5173/images.jpg)\n\n# You're invited, {{name}}!\n\nThere's a seat saved for you at **{{event}}** on {{date}}, and it wouldn't be the same without you. ..."
   },
-  "placeholders": ["name", "event", "date"]
+  "placeholders": ["name", "event", "date"],
+  "maxTemplates": 20,
+  "aiEnabled": true
 }
 ```
 
-- `default` is a template to start from, for a user who has none. It is not what their guests get until it is saved.
+- `templates` are sorted by `name`. `[]` for a user who has none.
+- `name` is what the host calls the template, to tell theirs apart. Guests never see it. Two templates may have the same name.
+- `default` is a subject and body to start a new template from. It is not a template: nobody is emailed with it until it is saved as one. Its picture is a file of the client, `client/public/images.jpg`, linked at the client's address (`CLIENT_ORIGIN`).
+- `maxTemplates` is how many templates one user can have.
+- `aiEnabled` is whether [`POST /api/email-templates/draft`](#post-apiemail-templatesdraft) works on this server. Hide the button for it when `false`.
 - `placeholders` are the names that can go in double braces, `{{name}}`, in the subject and the body. Spaces inside the braces are allowed: `{{ name }}`.
   - `{{name}}` is the guest's first name, or `there` when the invitation has none ("Hi {{name}}," reads "Hi there,").
   - `{{event}}` is the event's title.
@@ -823,38 +842,52 @@ Response `200`:
 - The `body` is GitHub-flavoured Markdown, rendered with [`marked`](https://marked.js.org): headings, bold, italic, strikethrough, links (bare URLs too), images (`![alt](https://…)`, shown no wider than the email), lists, quotes, code, tables and rules. A single line break stays a line break. HTML in it is kept as HTML. An image needs a full `https://` address that mail programs can reach: an image from [`POST /api/uploads`](#post-apiuploads) has one, but in development it is on `localhost`, which only the preview can show.
 - The `subject` is plain text on one line.
 - **What a template cannot change:** after the message, every invitation email says who invites the guest to which event, when and where, and carries the guest's link with the note under it. A template only replaces the greeting at the top and the subject.
+- **Using one:** send its `id` as `templateId` to [`POST /api/events/:id/invitations`](#post-apieventsidinvitations).
 
 Errors: `401` if nobody is logged in.
 
-### `PUT /api/email-templates/invitation`
+### `POST /api/email-templates`
 
-Saves the logged-in user's invitation email, in place of the one they had. **Login needed.** It is used for every invitation they send from then on, also when emailing a guest again.
+Creates an email template for the logged-in user. **Login needed.**
 
 Request body:
 
 ```json
-{ "subject": "Come along, {{name}}!", "body": "Hi {{name}},\n\nIt would be **great** to see you." }
+{
+  "name": "Friends",
+  "subject": "Come along, {{name}}!",
+  "body": "Hi {{name}},\n\nIt would be **great** to see you."
+}
 ```
 
+- `name` is required, trimmed, 1 to 60 characters.
 - `subject` is required, trimmed, 1 to 150 characters.
 - `body` is required, trimmed, 1 to 5000 characters of Markdown.
 - A placeholder that does not exist, such as `{{venue}}`, is refused with `400`, so that it never reaches a guest as it was typed.
 
-Response `200`: the same object as `GET`, with the saved `template`.
+Response `201`: the template, as in the list.
 
-Errors: `401` if nobody is logged in, `400` if a field is missing, empty, too long or has an unknown placeholder.
+Errors: `401` if nobody is logged in, `400` if a field is missing, empty, too long or has an unknown placeholder, `409` if the user already has 20 templates.
 
-### `DELETE /api/email-templates/invitation`
+### `PATCH /api/email-templates/:templateId`
 
-Deletes the logged-in user's template: their guests get the built-in email again. **Login needed.** Deleting when there is no template is no error.
+Changes a template of the logged-in user. **Login needed.** Send any of `name`, `subject` and `body`, with the rules of `POST`; the fields left out stay as they are. Guests who were invited with the template get the changed email when they are emailed again.
 
-Response `204` with no body. Errors: `401` if nobody is logged in.
+Response `200`: the template.
 
-### `POST /api/email-templates/invitation/preview`
+Errors: `401` if nobody is logged in, `400` if `:templateId` is not a UUID, no field is sent or one is invalid, `404` if the user has no template with that id (someone else's template is not found either).
 
-The email a guest would get with a template, without saving or sending anything. **Login needed.** It is built by the same code as the real email, for a made-up guest named Alex and a made-up event a week from now.
+### `DELETE /api/email-templates/:templateId`
 
-Request body: `subject` and `body` as for `PUT`, checked the same way, and optionally `timeZone` as when inviting.
+Deletes a template of the logged-in user. **Login needed.** Invitations that were sent with it stay as they are, with `templateId: null`: emailing those guests again sends the built-in email.
+
+Response `204` with no body. Errors: `401` if nobody is logged in, `400` if `:templateId` is not a UUID, `404` if the user has no template with that id.
+
+### `POST /api/email-templates/preview`
+
+The email a guest would get with a subject and a body, without saving or sending anything. **Login needed.** It is built by the same code as the real email, for a made-up guest named Alex and a made-up event a week from now.
+
+Request body: `subject` and `body` as for `POST /api/email-templates`, checked the same way, and optionally `timeZone` as when inviting. No `name`.
 
 Response `200`:
 
@@ -864,7 +897,32 @@ Response `200`:
 
 Show `html` in a sandboxed `<iframe srcdoc>`: it is a whole email, with its own styles. The guest's link is left out of a preview: its button leads nowhere.
 
-Errors: `401` if nobody is logged in, `400` as for `PUT`.
+Errors: `401` if nobody is logged in, `400` as for `POST /api/email-templates`.
+
+### `POST /api/email-templates/draft`
+
+Has AI (DeepSeek) write the message of a template from what the user asks for. **Login needed.** Nothing is saved: show the message to the user, who decides whether to use it. It can take a few seconds.
+
+Request body:
+
+```json
+{ "prompt": "A warm, casual invitation for close friends", "currentBody": "Hi {{name}}, ..." }
+```
+
+- `prompt` is required, trimmed, 1 to 1000 characters: what the user wants, in their own words.
+- `currentBody` is optional, at most 5000 characters: the message the user has now. With it they can ask for a change to it ("shorter", "more formal"). Images in it are kept in the answer, unless the user asks for them to be removed.
+- Only these two go to the AI provider, nothing about the user.
+
+Response `200`:
+
+```json
+{ "body": "Hi {{name}},\n\nI would love to see you at **{{event}}** on {{date}}. ..." }
+```
+
+- `body` is Markdown that can be saved as a template's `body` as it is: at most 5000 characters, and with no placeholders but the ones that exist. The AI adds no images of its own (one it adds anyway is taken out, as its address would be made up); the only images in `body` are those of `currentBody`.
+- A user can ask 30 times an hour.
+
+Errors: `401` if nobody is logged in, `400` if `prompt` is missing, empty or too long, `429` if the user has reached the limit, `502` if the AI failed or wrote nothing, `503` if the server has no AI provider (`aiEnabled: false`). Show the `error` text to the user.
 
 ### `POST /api/uploads`
 
@@ -1043,6 +1101,7 @@ Update this file whenever an endpoint or a validation rule changes. The source o
 - Which routes need a login: the ones with `requireAuth` (`src/middleware/require-auth.ts`)
 - Input validation: `src/schemas/events-schema.ts`, `src/schemas/invitations-schema.ts`, `src/schemas/email-templates-schema.ts`, `src/schemas/auth-schema.ts`
 - Business rules: `src/services/events-service.ts`, `src/services/invitations-service.ts`, `src/services/auth-service.ts`, `src/services/uploads-service.ts`
+- Writing a message with AI: what the model is told in `src/ai/invitation-message.ts`, how it is asked in `src/ai/index.ts`
 - Invitation emails: what they say in `src/mail/invitation-email.ts`, the hosts' own templates in `src/mail/email-template.ts` and `src/mail/markdown.ts`, how they are sent in `src/mail/index.ts`
 - Uploaded images: which files are accepted in `src/storage/image-type.ts`, where they are kept in `src/storage/index.ts`
 - GitHub and Google specifics: `src/auth/oauth-providers.ts`

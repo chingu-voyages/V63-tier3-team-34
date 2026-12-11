@@ -97,6 +97,7 @@ const graceInvitation: Invitation = {
   respondedAt: null,
   userId: grace.id,
   emailSentAt: null,
+  templateId: null,
   createdAt: new Date('2026-11-20T00:00:00Z'),
   updatedAt: new Date('2026-11-20T00:00:00Z'),
 }
