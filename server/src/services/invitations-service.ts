@@ -194,6 +194,16 @@ export async function attendOwnEvent(eventId: string, host: User): Promise<Guest
   return (await withAvatars([invitation]))[0]!
 }
 
+/**
+ * The signed-in user's own invitation to an event, or null when they have none. Any user may
+ * ask, for any event: it only ever tells them about themselves. It carries the token of their
+ * link, which is theirs to have.
+ */
+export async function getMyInvitation(eventId: string, userId: string): Promise<Invitation | null> {
+  await eventsService.getEventById(eventId)
+  return (await invitationsRepo.findInvitationByEventAndUser(eventId, userId)) ?? null
+}
+
 export async function removeInvitation(
   eventId: string,
   invitationId: string,

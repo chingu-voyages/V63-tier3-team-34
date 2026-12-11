@@ -14,6 +14,7 @@ vi.mock('../db/invitations-repo.js', () => ({
   createInvitations: vi.fn(),
   findInvitationsByEventId: vi.fn(),
   findInvitationById: vi.fn(),
+  findInvitationByEventAndUser: vi.fn(),
   findGuestAvatarUrls: vi.fn(),
   acceptAsGuest: vi.fn(),
   markInvitationsEmailed: vi.fn(),
@@ -37,6 +38,7 @@ const {
   createInvitations,
   findInvitationsByEventId,
   findInvitationById,
+  findInvitationByEventAndUser,
   findGuestAvatarUrls,
   acceptAsGuest,
   markInvitationsEmailed,
@@ -121,6 +123,7 @@ beforeEach(() => {
   vi.mocked(createInvitations).mockReset().mockResolvedValue([])
   vi.mocked(findInvitationsByEventId).mockReset()
   vi.mocked(findInvitationById).mockReset().mockResolvedValue(invitation)
+  vi.mocked(findInvitationByEventAndUser).mockReset().mockResolvedValue(undefined)
   // Nobody on the guest list has an account with a picture, unless a test says so.
   vi.mocked(findGuestAvatarUrls).mockReset().mockResolvedValue(new Map())
   vi.mocked(acceptAsGuest).mockReset()
@@ -591,6 +594,38 @@ describe('POST /api/events/:id/invitations/:invitationId/send', () => {
     expect(res.status).toBe(400)
     expect(res.body.details).toEqual(['timeZone must be an IANA time zone, e.g. America/New_York'])
     expect(mailer.send).not.toHaveBeenCalled()
+  })
+})
+
+describe('GET /api/events/:id/invitations/me', () => {
+  const getMine = () => request(app).get(`${invitationsUrl}/me`).set('Cookie', sessionCookie)
+  const grace: User = { ...host, id: otherUserId, email: invitation.email }
+
+  it("gives a guest who is not the host their own invitation, with its link's token", async () => {
+    vi.mocked(findUserBySessionId).mockResolvedValue(grace)
+    vi.mocked(findInvitationByEventAndUser).mockResolvedValue({ ...invitation, userId: grace.id })
+
+    const res = await getMine()
+    expect(res.status).toBe(200)
+    expect(res.body.invitation).toMatchObject({ id: invitation.id, token: invitation.token })
+    expect(findInvitationByEventAndUser).toHaveBeenCalledExactlyOnceWith(event.id, grace.id)
+  })
+
+  it('answers null for a user who is not invited', async () => {
+    vi.mocked(findUserBySessionId).mockResolvedValue(grace)
+    const res = await getMine()
+    expect(res.status).toBe(200)
+    expect(res.body).toEqual({ invitation: null })
+  })
+
+  it('answers 404 for an event that does not exist', async () => {
+    vi.mocked(findEventById).mockResolvedValue(undefined)
+    expect((await getMine()).status).toBe(404)
+    expect(findInvitationByEventAndUser).not.toHaveBeenCalled()
+  })
+
+  it('needs a login', async () => {
+    expect((await request(app).get(`${invitationsUrl}/me`)).status).toBe(401)
   })
 })
 

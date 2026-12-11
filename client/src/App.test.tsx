@@ -103,12 +103,17 @@ function stubServer(
   events: ApiEvent[] = [],
   // `emailsFail`: guests are invited but their emails do not go out. `invitingFails`: the
   // server refuses to invite anyone.
-  { emailsFail = false, invitingFails = false } = {},
+  // `attending`: the events of other hosts the user has accepted an invitation to.
+  { emailsFail = false, invitingFails = false, attending = [] as ApiEvent[] } = {},
 ) {
   // The guests of all events, as the server would keep them.
   const invitations: Invitation[] = []
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (url === '/api/auth/me') return Response.json({ user })
+    if (url.startsWith('/api/events/attending?')) {
+      if (!user) return new Response(null, { status: 401 })
+      return Response.json(listEvents(attending, new URLSearchParams(url.split('?')[1])))
+    }
     if (url.startsWith('/api/events/all?') || url.startsWith('/api/events?')) {
       if (!user) return new Response(null, { status: 401 })
       return Response.json(listEvents(events, new URLSearchParams(url.split('?')[1])))
@@ -140,6 +145,11 @@ function stubServer(
       if (!user) return new Response(null, { status: 401 })
       return Response.json(null)
     }
+    // The user's own invitation to an event: none of the user's are in these tests.
+    if (/^\/api\/events\/[^/]+\/invitations\/me$/.test(url)) {
+      if (!user) return new Response(null, { status: 401 })
+      return Response.json({ invitation: null })
+    }
     // The guests of an event (host only): inviting them and listing them.
     if (/^\/api\/events\/[^/]+\/invitations$/.test(url)) {
       if (!user) return new Response(null, { status: 401 })
@@ -168,7 +178,11 @@ function stubServer(
       return Response.json({ invitations: invitations.filter((i) => i.eventId === eventId) })
     }
     if (url.startsWith('/api/events/')) {
-      const index = events.findIndex((item) => item.id === url.slice('/api/events/'.length))
+      const id = url.slice('/api/events/'.length)
+      // The events of others the user is going to can be read, not changed.
+      const guestOf = attending.find((item) => item.id === id)
+      if (guestOf && !init?.method) return Response.json(guestOf)
+      const index = events.findIndex((item) => item.id === id)
       if (index === -1) return Response.json({ error: 'Event not found' }, { status: 404 })
       if (init?.method === 'PATCH') {
         events[index] = { ...events[index], ...(JSON.parse(init.body as string) as ApiEvent) }
@@ -1544,6 +1558,45 @@ describe('App', () => {
       render(<App />)
       expect(
         await screen.findByRole('heading', { name: 'This event no longer exists' }),
+      ).toBeTruthy()
+    })
+
+    it('lists the events the user is going to under Attending', async () => {
+      const otherHost = '33333333-3333-4333-8333-333333333333'
+      const guestOf: ApiEvent = {
+        ...springGala,
+        hostId: otherHost,
+        isPublic: false,
+      }
+      const fetchMock = stubServer(ada, [gala], { attending: [guestOf] })
+      window.history.replaceState({}, '', '/eventdashboard')
+      render(<App />)
+      await screen.findByRole('heading', { name: 'Annual Holiday Gala' })
+
+      fireEvent.click(screen.getByRole('link', { name: 'Attending' }))
+      expect(path()).toBe('/eventdashboard/attending')
+      expect(screen.getByRole('heading', { level: 2, name: 'Attending' })).toBeTruthy()
+      expect(await screen.findByRole('heading', { name: 'Spring Gala' })).toBeTruthy()
+      expect(fetchMock).toHaveBeenLastCalledWith('/api/events/attending?page=1&pageSize=12')
+      // The user's own events are not in it, and there are no status cards.
+      expect(screen.queryByRole('heading', { name: 'Annual Holiday Gala' })).toBeNull()
+      expect(screen.queryByRole('button', { name: /Total Events/ })).toBeNull()
+      // A private event of another host: the user is one of its guests, not its only viewer.
+      expect(screen.getByText('Private')).toBeTruthy()
+
+      // Opened from here, its page leads back here.
+      fireEvent.click(screen.getByRole('heading', { name: 'Spring Gala' }))
+      await screen.findByRole('heading', { level: 1, name: 'Spring Gala' })
+      fireEvent.click(screen.getByRole('button', { name: 'Back to Events' }))
+      expect(path()).toBe('/eventdashboard/attending')
+    })
+
+    it('says how events get under Attending when there are none', async () => {
+      stubServer(ada, [gala])
+      window.history.replaceState({}, '', '/eventdashboard/attending')
+      render(<App />)
+      expect(
+        await screen.findByRole('heading', { name: "You're not going to any events yet" }),
       ).toBeTruthy()
     })
 

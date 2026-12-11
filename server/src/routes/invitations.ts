@@ -12,7 +12,8 @@ import * as invitationsService from '../services/invitations-service.js'
 
 /**
  * The host's side of invitations, mounted at /api/events/:id/invitations. Every route needs a
- * login, and the service checks that the logged-in user is the event's host.
+ * login, and the service checks that the logged-in user is the event's host, except for
+ * GET /me: any user can read their own invitation.
  */
 export const eventInvitationsRouter = Router({ mergeParams: true })
 
@@ -35,6 +36,12 @@ eventInvitationsRouter.get('/', async (req, res) => {
 eventInvitationsRouter.put('/me', async (req, res) => {
   const { id } = eventIdParamsSchema.parse(req.params)
   res.json({ invitation: await invitationsService.attendOwnEvent(id, req.user!) })
+})
+
+// The signed-in user's own invitation to the event, for anyone: not only for the host.
+eventInvitationsRouter.get('/me', async (req, res) => {
+  const { id } = eventIdParamsSchema.parse(req.params)
+  res.json({ invitation: await invitationsService.getMyInvitation(id, req.user!.id) })
 })
 
 eventInvitationsRouter.delete('/:invitationId', async (req, res) => {

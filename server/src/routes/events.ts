@@ -36,6 +36,12 @@ eventsRouter.get('/all', requireAuth, async (req, res) => {
   res.json(await eventsService.listAllEvents(req.user!.id, query))
 })
 
+// The events the user is going to: an invitation in their account is accepted.
+eventsRouter.get('/attending', requireAuth, async (req, res) => {
+  const query = listEventsQuerySchema.parse(req.query)
+  res.json(await eventsService.listAttendingEvents(req.user!.id, query))
+})
+
 eventsRouter.get('/share/:shareToken', async (req, res) => {
   const { shareToken } = shareTokenParamsSchema.parse(req.params)
   const event = await eventsService.getEventByShareToken(shareToken)

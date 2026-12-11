@@ -1,5 +1,6 @@
 import * as registrationsRepo from '../db/registrations-repo.js'
 import * as eventsRepo from '../db/events-repo.js'
+import * as invitationsRepo from '../db/invitations-repo.js'
 import type { Event, Registration } from '../db/schema.js'
 import * as eventsService from './events-service.js'
 import { HttpError } from '../errors/http-error.js'
@@ -23,7 +24,8 @@ const alreadyReviewed = (): HttpError =>
 
 /**
  * The signed-in user asks to attend an event. Only a public event that is not over takes
- * requests, and never from its own host: they use "You are attending" on the guest list.
+ * requests, and never from its own host (they use "You are attending" on the guest list) or
+ * from someone who is invited already.
  */
 export async function createRegistration(
   eventId: string,
@@ -50,6 +52,11 @@ export async function createRegistration(
 
   if (hasEnded(event, new Date())) {
     throw new HttpError(409, 'This event has already ended')
+  }
+
+  // An invited guest answers their invitation instead: they are on the guest list already.
+  if (await invitationsRepo.findInvitationByEventAndUser(eventId, userId)) {
+    throw new HttpError(409, 'You are already invited to this event')
   }
 
   const existing = await registrationsRepo.findRegistrationByEventAndUser(eventId, userId)

@@ -9,6 +9,8 @@ vi.mock('../db/events-repo.js', () => ({
   countEventsByStatus: vi.fn(),
   findAllEventsPage: vi.fn(),
   countAllEventsByStatus: vi.fn(),
+  findAttendingEventsPage: vi.fn(),
+  countAttendingEventsByStatus: vi.fn(),
   findEventByShareToken: vi.fn(),
   updateEvent: vi.fn(),
   deleteEvent: vi.fn(),
@@ -39,6 +41,8 @@ const {
   countEventsByStatus,
   findAllEventsPage,
   countAllEventsByStatus,
+  findAttendingEventsPage,
+  countAttendingEventsByStatus,
   findEventByShareToken,
   updateEvent,
   deleteEvent,
@@ -89,6 +93,10 @@ beforeEach(() => {
     .mockResolvedValue({ all: 0, upcoming: 0, ongoing: 0, past: 0 })
   vi.mocked(findAllEventsPage).mockReset().mockResolvedValue({ events: [], total: 0 })
   vi.mocked(countAllEventsByStatus)
+    .mockReset()
+    .mockResolvedValue({ all: 0, upcoming: 0, ongoing: 0, past: 0 })
+  vi.mocked(findAttendingEventsPage).mockReset().mockResolvedValue({ events: [], total: 0 })
+  vi.mocked(countAttendingEventsByStatus)
     .mockReset()
     .mockResolvedValue({ all: 0, upcoming: 0, ongoing: 0, past: 0 })
   vi.mocked(findEventByShareToken).mockReset()
@@ -376,6 +384,40 @@ describe('GET /api/events/all', () => {
     expect(filter).toEqual({ status: 'upcoming', isSample: undefined, search: undefined })
     expect(page).toEqual({ limit: 20, offset: 0 })
     expect(countAllEventsByStatus).toHaveBeenCalledExactlyOnceWith(host.id, now)
+  })
+})
+
+describe('GET /api/events/attending', () => {
+  it('needs a login', async () => {
+    const res = await request(app).get('/api/events/attending')
+    expect(res.status).toBe(401)
+    expect(findAttendingEventsPage).not.toHaveBeenCalled()
+  })
+
+  it("lists the events the logged-in user is going to, not an event with the id 'attending'", async () => {
+    const other: Event = { ...sample, hostId: '11111111-1111-4111-8111-111111111111' }
+    vi.mocked(findAttendingEventsPage).mockResolvedValue({ events: [other], total: 13 })
+    vi.mocked(countAttendingEventsByStatus).mockResolvedValue({
+      all: 13,
+      upcoming: 10,
+      ongoing: 0,
+      past: 3,
+    })
+
+    const res = await request(app)
+      .get('/api/events/attending?page=2&pageSize=12&search=kick')
+      .set('Cookie', sessionCookie)
+    expect(res.status).toBe(200)
+    expect(res.body.events.map((event: { id: string }) => event.id)).toEqual([other.id])
+    expect(res.body.pagination).toEqual({ page: 2, pageSize: 12, total: 13, totalPages: 2 })
+    expect(res.body.counts).toEqual({ all: 13, upcoming: 10, ongoing: 0, past: 3 })
+    expect(findEventById).not.toHaveBeenCalled()
+
+    const [userId, filter, page, now] = vi.mocked(findAttendingEventsPage).mock.calls[0]!
+    expect(userId).toBe(host.id)
+    expect(filter).toEqual({ status: undefined, isSample: undefined, search: 'kick' })
+    expect(page).toEqual({ limit: 12, offset: 12 })
+    expect(countAttendingEventsByStatus).toHaveBeenCalledExactlyOnceWith(host.id, now)
   })
 })
 

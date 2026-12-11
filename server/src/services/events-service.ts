@@ -80,6 +80,31 @@ export async function listAllEvents(
   }
 }
 
+/**
+ * One page of the events the user is going to: an invitation in their account is accepted,
+ * whoever hosts the event. Private events are in it too: the user is one of their guests.
+ */
+export async function listAttendingEvents(
+  userId: string,
+  { page, pageSize, status, isSample, search }: ListEventsQuery,
+): Promise<EventList> {
+  const now = new Date()
+  const [{ events, total }, counts] = await Promise.all([
+    eventsRepo.findAttendingEventsPage(
+      userId,
+      { status, isSample, search },
+      { limit: pageSize, offset: (page - 1) * pageSize },
+      now,
+    ),
+    eventsRepo.countAttendingEventsByStatus(userId, now),
+  ])
+  return {
+    events,
+    pagination: { page, pageSize, total, totalPages: Math.ceil(total / pageSize) },
+    counts,
+  }
+}
+
 export async function getEventById(id: string): Promise<Event> {
   const event = await eventsRepo.findEventById(id)
   if (!event) throw eventNotFound()

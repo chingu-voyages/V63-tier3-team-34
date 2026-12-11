@@ -15,6 +15,9 @@ vi.mock('../db/registrations-repo.js', () => ({
   declineOpenRegistration: vi.fn(),
   acceptRegistration: vi.fn(),
 }))
+vi.mock('../db/invitations-repo.js', () => ({
+  findInvitationByEventAndUser: vi.fn(),
+}))
 vi.mock('../db/sessions-repo.js', () => ({
   findUserBySessionId: vi.fn(),
 }))
@@ -27,6 +30,7 @@ const {
   declineOpenRegistration,
   acceptRegistration,
 } = await import('../db/registrations-repo.js')
+const { findInvitationByEventAndUser } = await import('../db/invitations-repo.js')
 const { findUserBySessionId } = await import('../db/sessions-repo.js')
 const { app } = await import('../app.js')
 
@@ -123,6 +127,7 @@ function databaseHas(state: Partial<AcceptRegistrationState> = {}) {
 beforeEach(() => {
   vi.mocked(findEventById).mockReset().mockResolvedValue(event)
   vi.mocked(findRegistrationByEventAndUser).mockReset().mockResolvedValue(undefined)
+  vi.mocked(findInvitationByEventAndUser).mockReset().mockResolvedValue(undefined)
   vi.mocked(createRegistration)
     .mockReset()
     .mockImplementation(async (data) => ({ ...registration, ...data }) as Registration)
@@ -208,6 +213,17 @@ describe('POST /api/events/:id/registrations', () => {
   it('refuses an event that does not take registrations', async () => {
     vi.mocked(findEventById).mockResolvedValue({ ...event, rsvpEnabled: false })
     expect((await register()).status).toBe(400)
+  })
+
+  it('refuses someone who is invited already, whatever their answer', async () => {
+    for (const status of ['pending', 'accepted', 'declined'] as const) {
+      vi.mocked(findInvitationByEventAndUser).mockResolvedValueOnce({ ...graceInvitation, status })
+      const res = await register()
+      expect(res.status).toBe(409)
+      expect(res.body.error).toBe('You are already invited to this event')
+    }
+    expect(findInvitationByEventAndUser).toHaveBeenCalledWith(event.id, grace.id)
+    expect(createRegistration).not.toHaveBeenCalled()
   })
 
   it('refuses a second registration', async () => {

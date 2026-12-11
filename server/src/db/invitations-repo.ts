@@ -157,6 +157,22 @@ export async function acceptAsGuest(
   })
 }
 
+/**
+ * The invitation to the event that is in the user's account, if any: the one for their email
+ * (`createInvitations`). There is at most one, as an event invites an email once.
+ */
+export async function findInvitationByEventAndUser(
+  eventId: string,
+  userId: string,
+): Promise<Invitation | undefined> {
+  const [invitation] = await db
+    .select()
+    .from(invitations)
+    .where(and(eq(invitations.eventId, eventId), eq(invitations.userId, userId)))
+    .limit(1)
+  return invitation
+}
+
 export async function findInvitationById(
   eventId: string,
   id: string,
