@@ -2,6 +2,7 @@ import { app } from './app.js'
 import { config } from './config.js'
 import { runMigrations } from './db/migrate.js'
 import { seedUsersWithoutEvents } from './db/seed.js'
+import { mailConfigured } from './mail/index.js'
 
 await runMigrations()
 
@@ -18,6 +19,12 @@ if (config.seedSampleData) {
 if (config.nodeEnv === 'production' && !config.gcsBucket) {
   console.warn(
     'GCS_BUCKET is not set: uploaded images are kept on the disk of this server and are lost when it is replaced.',
+  )
+}
+
+if (config.nodeEnv === 'production' && !mailConfigured) {
+  console.warn(
+    'RESEND_API_KEY and MAIL_FROM are not both set: no invitation emails are sent, and the links of invited guests are written to this log instead.',
   )
 }
 

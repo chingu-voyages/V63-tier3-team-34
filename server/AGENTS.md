@@ -8,31 +8,33 @@ If you are an AI assistant reading this: treat it as the complete API. Do not us
 
 - **Base URL:** `/api`. From the React client, always use relative URLs such as `fetch('/api/events')`; the dev server and the production nginx both forward `/api` to this server. Called directly, the server is at `http://localhost:3000/api`.
 - **Format:** request and response bodies are JSON. Send `Content-Type: application/json` on every request that has a body. The one exception is [`POST /api/uploads`](#post-apiuploads), whose request body is an image file.
-- **Auth:** users log in with GitHub or Google. The server then sets an `HttpOnly` session cookie, which the browser sends back automatically on every `/api` request; client code never reads or stores a token. Creating an event needs a login, and only the host of an event (the user who created it) can change or delete it. Reading events works for anonymous visitors, and so does answering an invitation: a guest is identified by the secret token in their invitation link, not by a login. See [Logging in](#logging-in).
+- **Auth:** users log in with GitHub or Google. The server then sets an `HttpOnly` session cookie, which the browser sends back automatically on every `/api` request; client code never reads or stores a token. Creating an event needs a login, and only the host of an event (the user who created it) can change or delete it. Reading events works for anonymous visitors, and so does answering an invitation: a guest is identified by the secret token in their invitation link, not by a login. An invitation is in the account of the user with the invited email, if there is one; who is logged in while answering makes no difference. See [Logging in](#logging-in).
 - **CORS:** only the client origin (`http://localhost:5173` in development) may call the server directly from a browser. Relative `/api` URLs avoid the issue.
 
 ## Endpoints at a glance
 
-| Method   | Path                                        | What it does                       | Success                      |
-| -------- | ------------------------------------------- | ---------------------------------- | ---------------------------- |
-| `GET`    | `/api`                                      | Confirm the API is reachable       | `200`                        |
-| `GET`    | `/api/health`                               | Check that the server is up        | `200`                        |
-| `GET`    | `/api/auth/github`                          | Start a GitHub login (a link)      | `302` redirect               |
-| `GET`    | `/api/auth/google`                          | Start a Google login (a link)      | `302` redirect               |
-| `GET`    | `/api/auth/me`                              | Get the logged-in user, if any     | `200` + user                 |
-| `POST`   | `/api/auth/logout`                          | Log out                            | `204`, no body               |
-| `POST`   | `/api/events`                               | Create an event (login needed)     | `201` + event                |
-| `GET`    | `/api/events`                               | List the logged-in user's events   | `200` + a page of events     |
-| `GET`    | `/api/events/:id`                           | Get one event by its id            | `200` + event                |
-| `GET`    | `/api/events/share/:shareToken`             | Get one event by its share code    | `200` + event                |
-| `PATCH`  | `/api/events/:id`                           | Change an event (host only)        | `200` + event                |
-| `DELETE` | `/api/events/:id`                           | Delete an event (host only)        | `204`, no body               |
-| `POST`   | `/api/events/:id/invitations`               | Invite guests (host only)          | `201` + invitations          |
-| `GET`    | `/api/events/:id/invitations`               | List an event's guests (host only) | `200` + invitations          |
-| `DELETE` | `/api/events/:id/invitations/:invitationId` | Uninvite a guest (host only)       | `204`, no body               |
-| `GET`    | `/api/invitations/:token`                   | A guest views their invitation     | `200` + invitation and event |
-| `PATCH`  | `/api/invitations/:token`                   | A guest accepts or declines        | `200` + invitation and event |
-| `POST`   | `/api/uploads`                              | Upload an image (login needed)     | `201` + the image's URL      |
+| Method   | Path                                             | What it does                       | Success                      |
+| -------- | ------------------------------------------------ | ---------------------------------- | ---------------------------- |
+| `GET`    | `/api`                                           | Confirm the API is reachable       | `200`                        |
+| `GET`    | `/api/health`                                    | Check that the server is up        | `200`                        |
+| `GET`    | `/api/auth/github`                               | Start a GitHub login (a link)      | `302` redirect               |
+| `GET`    | `/api/auth/google`                               | Start a Google login (a link)      | `302` redirect               |
+| `GET`    | `/api/auth/me`                                   | Get the logged-in user, if any     | `200` + user                 |
+| `POST`   | `/api/auth/logout`                               | Log out                            | `204`, no body               |
+| `POST`   | `/api/events`                                    | Create an event (login needed)     | `201` + event                |
+| `GET`    | `/api/events`                                    | List the logged-in user's events   | `200` + a page of events     |
+| `GET`    | `/api/events/:id`                                | Get one event by its id            | `200` + event                |
+| `GET`    | `/api/events/share/:shareToken`                  | Get one event by its share code    | `200` + event                |
+| `PATCH`  | `/api/events/:id`                                | Change an event (host only)        | `200` + event                |
+| `DELETE` | `/api/events/:id`                                | Delete an event (host only)        | `204`, no body               |
+| `POST`   | `/api/events/:id/invitations`                    | Invite guests (host only)          | `201` + invitations          |
+| `GET`    | `/api/events/:id/invitations`                    | List an event's guests (host only) | `200` + invitations          |
+| `PUT`    | `/api/events/:id/invitations/me`                 | The host attends their own event   | `200` + invitation           |
+| `DELETE` | `/api/events/:id/invitations/:invitationId`      | Uninvite a guest (host only)       | `204`, no body               |
+| `POST`   | `/api/events/:id/invitations/:invitationId/send` | Email a guest again (host only)    | `200` + invitation           |
+| `GET`    | `/api/invitations/:token`                        | A guest views their invitation     | `200` + invitation and event |
+| `PATCH`  | `/api/invitations/:token`                        | A guest accepts or declines        | `200` + invitation and event |
+| `POST`   | `/api/uploads`                                   | Upload an image (login needed)     | `201` + the image's URL      |
 
 Things that do **not** exist:
 
@@ -45,9 +47,8 @@ Things that do **not** exist:
 - No paging, search or filtering anywhere except `GET /api/events`, and no choice of sort order there: see [`GET /api/events`](#get-apievents) for the order.
 - No image file inside an event. An image is uploaded on its own with `POST /api/uploads`, and the event stores the URL that returns (`imageUrl`). There is no endpoint to list or delete uploaded images: the server deletes one when its event stops using it.
 - No `guestEmails` on an event. Guests are invited through the invitations endpoints; a `guestEmails` field sent when creating or changing an event is ignored.
-- No invitation emails: inviting a guest only stores the invitation. The host has to pass on the guest's link.
+- No email other than the invitation itself: no reminders, and the host is not emailed when a guest answers.
 - No RSVP for people who were not invited: nobody can add themselves to an event, also not to a public one. `isPublic` is only stored and returned.
-- No page in the client for the guest's link yet. The link format is up to the client, for example `/rsvp/<token>`.
 
 ## Logging in
 
@@ -224,26 +225,33 @@ An invitation is one guest invited to one event. Guests are known by their email
   "email": "grace@example.com",
   "firstName": "Grace",
   "lastName": "Hopper",
+  "phone": "+1 555 010 0199",
   "status": "pending",
   "token": "kq3ZcVbnT0O1p9u4mYx2Hg",
   "respondedAt": null,
+  "userId": null,
+  "emailSentAt": "2026-11-25T07:08:58.120Z",
   "createdAt": "2026-11-25T07:08:57.482Z",
-  "updatedAt": "2026-11-25T07:08:57.482Z"
+  "updatedAt": "2026-11-25T07:08:58.120Z"
 }
 ```
 
-| Field         | Type             | Notes                                                                                                                                         |
-| ------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`          | string (UUID)    | Set by the server. Used in the URL to uninvite the guest                                                                                      |
-| `eventId`     | string (UUID)    | The event the guest is invited to                                                                                                             |
-| `email`       | string           | Lower-cased. A guest can be invited to the same event only once                                                                               |
-| `firstName`   | string or `null` | Optional; `null` when the host did not give a name                                                                                            |
-| `lastName`    | string or `null` | Optional; `null` when the host did not give a name                                                                                            |
-| `status`      | string           | `"pending"` until the guest answers, then `"accepted"` or `"declined"`                                                                        |
-| `token`       | string           | Set by the server. A secret that identifies this guest, meant for the guest's personal link. Treat it like a password for that one invitation |
-| `respondedAt` | string or `null` | ISO 8601 date-time in UTC of the guest's answer. `null` while `pending`                                                                       |
-| `createdAt`   | string           | ISO 8601 date-time in UTC. Set by the server                                                                                                  |
-| `updatedAt`   | string           | ISO 8601 date-time in UTC                                                                                                                     |
+| Field         | Type             | Notes                                                                                                                                                                              |
+| ------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`          | string (UUID)    | Set by the server. Used in the URL to uninvite the guest                                                                                                                           |
+| `eventId`     | string (UUID)    | The event the guest is invited to                                                                                                                                                  |
+| `email`       | string           | Lower-cased. A guest can be invited to the same event only once                                                                                                                    |
+| `firstName`   | string or `null` | Optional; `null` when the host did not give a name                                                                                                                                 |
+| `lastName`    | string or `null` | Optional; `null` when the host did not give a name                                                                                                                                 |
+| `phone`       | string or `null` | Optional. Entered by the host when inviting or by the guest when answering, and stored as it was typed                                                                             |
+| `status`      | string           | `"pending"` until the guest answers, then `"accepted"` or `"declined"`                                                                                                             |
+| `token`       | string           | Set by the server. A secret that identifies this guest, meant for the guest's personal link. Treat it like a password for that one invitation                                      |
+| `respondedAt` | string or `null` | ISO 8601 date-time in UTC of the guest's answer. `null` while `pending`                                                                                                            |
+| `userId`      | string or `null` | Set by the server: the `id` of the user with the invited email, in whose account the invitation is. `null` while no user has that email                                            |
+| `emailSentAt` | string or `null` | Set by the server: when the invitation email last went out. `null` when none was sent; see [`POST /api/events/:id/invitations`](#post-apieventsidinvitations) for why that happens |
+| `createdAt`   | string           | ISO 8601 date-time in UTC. Set by the server                                                                                                                                       |
+| `updatedAt`   | string           | ISO 8601 date-time in UTC                                                                                                                                                          |
+| `avatarUrl`   | string or `null` | **Host endpoints only**: the profile picture of the user in `userId`, `null` when there is no such user or they have no picture. The guest endpoints leave the field out           |
 
 ```ts
 export interface Invitation {
@@ -252,23 +260,30 @@ export interface Invitation {
   email: string
   firstName: string | null
   lastName: string | null
+  phone: string | null
   status: 'pending' | 'accepted' | 'declined'
   token: string
   respondedAt: string | null
+  userId: string | null // User.id of the user with the invited email, if there is one
+  emailSentAt: string | null // null: no invitation email went out
   createdAt: string
   updatedAt: string
+  avatarUrl?: string | null // only from the host endpoints: the picture of the user in userId
 }
 
 export interface GuestInput {
   email: string
   firstName?: string | null
   lastName?: string | null
+  phone?: string | null
 }
 ```
 
 Invitations are deleted together with their event.
 
-**The guest's link.** The server sends no email, so the host passes the link on. Build it in the client from the `token`, for example `https://your-site/rsvp/kq3ZcVbnT0O1p9u4mYx2Hg`. The page behind that link reads the token from the URL and calls `GET /api/invitations/:token` and `PATCH /api/invitations/:token`. Anyone who has the link can answer for that guest, so show it only to the host.
+**The guest's link.** Every guest has a personal link, `<client address>/rsvp/<token>`, for example `https://your-site/rsvp/kq3ZcVbnT0O1p9u4mYx2Hg`. The server emails it to the guest when they are invited. The page behind the link (`/rsvp/:token` in the client) reads the token from the URL and calls `GET /api/invitations/:token` and `PATCH /api/invitations/:token`. Anyone who has the link can answer for that guest, so show it only to the host: a host can copy it from `token` to pass it on when the email did not go out.
+
+**The invitation email.** It says who invites the guest (the host's name), to which event, when and where, and carries the guest's link. The event's description and picture are not in it. The date is written in the time zone sent as `timeZone` when inviting, with the name of the zone. The server sends it through [Resend](https://resend.com) when `RESEND_API_KEY` and `MAIL_FROM` are set; without them (the default in development) no email is sent and the link is written to the server's log.
 
 The guest endpoints return the invitation together with its event:
 
@@ -286,7 +301,7 @@ In development the server gives every user who hosts no events a set of 20 sampl
 - The events belong to the logged-in user (`hostId` is their id), so they can be changed and deleted like any other event.
 - They have `isSample: true`, which is how to tell them from the events the user created. `GET /api/events?isSample=false` leaves them out.
 - Dates are relative to the day the events were created: 5 are in the past, 2 are ongoing and 13 are upcoming at that moment.
-- 7 of the events have the same 5 guests invited: 3 accepted, 1 declined, 1 pending.
+- 7 of the events have the same 5 guests invited: 3 accepted, 1 declined, 1 pending. They are made-up people who were never emailed, so their `emailSentAt` is `null`.
 - A user who deletes all of their events gets the samples again at the next login or server restart.
 - Set `SEED_SAMPLE_DATA=false` (in `server/.env`) to switch this off, for example to see an empty dashboard. Outside development it is off unless `SEED_SAMPLE_DATA=true` is set.
 
@@ -313,21 +328,26 @@ These apply to both `POST` and `PATCH` on events.
 
 Every error response is JSON with an `error` string. Validation errors also have a `details` array with one message per problem.
 
-| Status | When                                                              | Body                                                              |
-| ------ | ----------------------------------------------------------------- | ----------------------------------------------------------------- |
-| `400`  | The body or the id in the URL is invalid                          | `{ "error": "Validation failed", "details": ["...", "..."] }`     |
-| `400`  | The body is not valid JSON                                        | `{ "error": "<message from the JSON parser>" }`                   |
-| `401`  | The endpoint needs a login and there is no valid session          | `{ "error": "Authentication required" }`                          |
-| `403`  | The user is logged in but is not the host of the event            | `{ "error": "Only the host of this event can do that" }`          |
-| `404`  | No event has that id or share token                               | `{ "error": "Event not found" }`                                  |
-| `404`  | The event has no invitation with that id                          | `{ "error": "Invitation not found" }`                             |
-| `404`  | No invitation has that token (also after the guest was uninvited) | `{ "error": "Invitation not found" }`                             |
-| `409`  | A guest answers but the event has `rsvpEnabled: false`            | `{ "error": "This event is not taking responses" }`               |
-| `413`  | An uploaded image is larger than 5 MB                             | `{ "error": "The image must be 5 MB or smaller" }`                |
-| `415`  | An upload is not a JPEG, PNG, WebP or AVIF image                  | `{ "error": "The image must be a JPEG, PNG, WebP or AVIF file" }` |
-| `409`  | A guest accepts but `maxGuests` guests have already accepted      | `{ "error": "This event is full" }`                               |
-| `404`  | The URL or method is not an endpoint                              | `{ "error": "Route not found: GET /api/whatever" }`               |
-| `500`  | Something broke on the server                                     | `{ "error": "Internal server error" }`                            |
+| Status | When                                                                               | Body                                                                                              |
+| ------ | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `400`  | The body or the id in the URL is invalid                                           | `{ "error": "Validation failed", "details": ["...", "..."] }`                                     |
+| `400`  | The body is not valid JSON                                                         | `{ "error": "<message from the JSON parser>" }`                                                   |
+| `401`  | The endpoint needs a login and there is no valid session                           | `{ "error": "Authentication required" }`                                                          |
+| `403`  | The user is logged in but is not the host of the event                             | `{ "error": "Only the host of this event can do that" }`                                          |
+| `404`  | No event has that id or share token                                                | `{ "error": "Event not found" }`                                                                  |
+| `404`  | The event has no invitation with that id                                           | `{ "error": "Invitation not found" }`                                                             |
+| `404`  | No invitation has that token (also after the guest was uninvited)                  | `{ "error": "Invitation not found" }`                                                             |
+| `409`  | A guest answers but the event has `rsvpEnabled: false`                             | `{ "error": "This event is not taking responses" }`                                               |
+| `409`  | The host emails a guest again who has already answered                             | `{ "error": "This guest has already answered" }`                                                  |
+| `429`  | The host emails a guest again within a minute of the last email                    | `{ "error": "This guest was emailed a moment ago. Try again in a minute" }`                       |
+| `429`  | The host emails a guest again after emailing 100 guests in 24 hours                | `{ "error": "You have reached the limit of 100 invitation emails in 24 hours. Try again later" }` |
+| `502`  | The host emails a guest again and the mail provider refuses or cannot be reached   | `{ "error": "The email could not be sent. Try again later" }`                                     |
+| `503`  | The host emails a guest again on a server without `RESEND_API_KEY` and `MAIL_FROM` | `{ "error": "This server is not set up to send emails" }`                                         |
+| `413`  | An uploaded image is larger than 5 MB                                              | `{ "error": "The image must be 5 MB or smaller" }`                                                |
+| `415`  | An upload is not a JPEG, PNG, WebP or AVIF image                                   | `{ "error": "The image must be a JPEG, PNG, WebP or AVIF file" }`                                 |
+| `409`  | A guest accepts but `maxGuests` guests have already accepted                       | `{ "error": "This event is full" }`                                                               |
+| `404`  | The URL or method is not an endpoint                                               | `{ "error": "Route not found: GET /api/whatever" }`                                               |
+| `500`  | Something broke on the server                                                      | `{ "error": "Internal server error" }`                                                            |
 
 Validation messages you can get in `details`:
 
@@ -347,6 +367,8 @@ Validation messages you can get in `details`:
 - `guests: "not-an-email" is not a valid email address`
 - `status must be accepted or declined`
 - `firstName must be a string`, `firstName must be at most 100 characters` (same for `lastName`)
+- `phone must be a string`, `phone must be at most 30 characters`, `phone must be a phone number, e.g. +1 555 010 0199`
+- `timeZone must be a string`, `timeZone must be an IANA time zone, e.g. America/New_York`
 - `provider must be one of github, google`
 - `page must be a whole number of at least 1`, `page must be at most 1000000`
 - `pageSize must be a whole number from 1 to 100`
@@ -599,7 +621,7 @@ Errors: `401` if nobody is logged in, `400` if `:id` is not a UUID, `404` if no 
 
 ### `POST /api/events/:id/invitations`
 
-Invites guests to an event. **Host only.** No email is sent: the invitation is only stored.
+Invites guests to an event and emails each new guest their link. **Host only.** The response comes once the emails have been handed to the mail provider, so it can take a few seconds.
 
 - `:id` is the event's id (a UUID).
 
@@ -608,17 +630,27 @@ Request body:
 ```json
 {
   "guests": [
-    { "email": "grace@example.com", "firstName": "Grace", "lastName": "Hopper" },
+    {
+      "email": "grace@example.com",
+      "firstName": "Grace",
+      "lastName": "Hopper",
+      "phone": "+1 555 010 0199"
+    },
     { "email": "alan@example.com" }
-  ]
+  ],
+  "timeZone": "America/New_York"
 }
 ```
 
 - `guests` must be an array of 1 to 100 objects, not an array of strings and not one comma-separated string.
 - `email` is required for every guest. It is trimmed and lower-cased.
 - `firstName` and `lastName` are optional, trimmed and at most 100 characters; `""` and `null` both mean "no name".
+- `phone` is optional, trimmed and at most 30 characters: digits with an optional leading `+`, spaces, dots, dashes and brackets. `""` and `null` both mean "no phone number".
+- `timeZone` is optional: the IANA name of the zone the email shows the event's date in. Send the host's, `Intl.DateTimeFormat().resolvedOptions().timeZone`. Left out, the email shows the date in UTC.
 - An email that appears twice in the request counts once (the first entry wins).
-- A guest who is already invited to the event is left untouched and reported in `alreadyInvited`. This is not an error.
+- A guest who is already invited to the event is left untouched, is not emailed again and is reported in `alreadyInvited`. This is not an error.
+- **The host cannot invite themselves.** A request with the host's own email among the guests is refused with `400` and `{ "error": "You cannot invite yourself to your own event" }`, and none of its guests is invited. Leave the host out before sending.
+- **Matching by email:** when a guest's email is that of a user, the invitation is in that user's account at once (`userId`). When someone creates their account later, the invitations that were waiting for their email become theirs then. Both work because a user's email is verified by their login provider and stored lower-cased, as invitation emails are.
 
 Response `201`:
 
@@ -631,11 +663,14 @@ Response `201`:
       "email": "grace@example.com",
       "firstName": "Grace",
       "lastName": "Hopper",
+      "phone": "+1 555 010 0199",
       "status": "pending",
       "token": "kq3ZcVbnT0O1p9u4mYx2Hg",
       "respondedAt": null,
+      "userId": null,
+      "emailSentAt": "2026-11-25T07:08:58.120Z",
       "createdAt": "2026-11-25T07:08:57.482Z",
-      "updatedAt": "2026-11-25T07:08:57.482Z"
+      "updatedAt": "2026-11-25T07:08:58.120Z"
     }
   ],
   "alreadyInvited": ["alan@example.com"]
@@ -644,7 +679,13 @@ Response `201`:
 
 `invitations` holds only the invitations this request created. `alreadyInvited` holds the emails that were skipped. Either can be empty.
 
-Errors: `401` if nobody is logged in, `400` if `:id` is not a UUID or validation fails, `404` if no event has that id, `403` if the logged-in user is not the host.
+**An email that does not go out is not an error.** The guest is invited either way and the response is still `201`; the invitation then has `emailSentAt: null`. Check it for every invitation in the response and tell the host, who can send the email again with [`POST /api/events/:id/invitations/:invitationId/send`](#post-apieventsidinvitationsinvitationidsend) or pass on the link. It happens when:
+
+- the mail provider refuses the emails or cannot be reached;
+- the host has emailed 100 guests in the last 24 hours: the guests past the limit are invited but not emailed;
+- the server has no `RESEND_API_KEY` and `MAIL_FROM`, which is the default in development. The links are in the server's log.
+
+Errors: `401` if nobody is logged in, `400` if `:id` is not a UUID, validation fails or the host's own email is among the guests, `404` if no event has that id, `403` if the logged-in user is not the host.
 
 ### `GET /api/events/:id/invitations`
 
@@ -660,6 +701,23 @@ Response `200`:
 
 Errors: `401` if nobody is logged in, `400` if `:id` is not a UUID, `404` if no event has that id, `403` if the logged-in user is not the host.
 
+### `PUT /api/events/:id/invitations/me`
+
+The host puts themselves on the guest list of their own event, as going. **Host only**, no body. This is how a host attends: inviting their own email is refused.
+
+- It creates an invitation with the host's email and name, `status` `"accepted"` and `userId` the host. No email is sent.
+- The host takes a spot like any guest, so it counts towards `maxGuests`. `rsvpEnabled` does not matter here.
+- Sending it again changes nothing. An invitation the host already has to the event becomes `"accepted"`.
+- To take the host off the list again, delete that invitation with [`DELETE /api/events/:id/invitations/:invitationId`](#delete-apieventsidinvitationsinvitationid).
+
+Response `200`:
+
+```json
+{ "invitation": { "...": "an invitation object" } }
+```
+
+Errors: `401` if nobody is logged in, `400` if `:id` is not a UUID, `404` if no event has that id, `403` if the logged-in user is not the host, `409` with `{ "error": "This event is full" }` if `maxGuests` guests have already accepted.
+
 ### `DELETE /api/events/:id/invitations/:invitationId`
 
 Uninvites a guest. **Host only.** The guest's link stops working.
@@ -670,9 +728,24 @@ Response `204` with an **empty body**.
 
 Errors: `401` if nobody is logged in, `400` if either id is not a UUID, `404` if the event does not exist or has no invitation with that id, `403` if the logged-in user is not the host.
 
+### `POST /api/events/:id/invitations/:invitationId/send`
+
+Emails a guest their invitation again: for an invitation with `emailSentAt: null`, or a guest who lost the email. **Host only.**
+
+- `:invitationId` is the `id` of the invitation.
+- The request body is optional. It can carry `timeZone`, as when inviting: `{ "timeZone": "America/New_York" }`.
+- Only guests who have not answered (`status: "pending"`) can be emailed.
+- The same guest can be emailed once a minute, and the limit of 100 emails per host in 24 hours applies.
+
+Response `200`: the invitation object, with the new `emailSentAt`.
+
+Unlike inviting, this request fails when the email cannot be sent.
+
+Errors: `401` if nobody is logged in, `400` if an id is not a UUID or `timeZone` is not a time zone, `404` if the event does not exist or has no invitation with that id, `403` if the logged-in user is not the host, `409` if the guest has already answered, `429` if the guest was emailed in the last minute or the host has reached the limit, `502` if the mail provider refused the email, `503` if the server is not set up to send email. Show the `error` text to the host.
+
 ### `GET /api/invitations/:token`
 
-Returns one invitation and its event, for the page a guest lands on. **No login.**
+Returns one invitation and its event, for the page a guest lands on. **No login**, and being logged in changes nothing here.
 
 - `:token` is the `token` of the invitation, taken from the guest's link.
 
@@ -685,31 +758,33 @@ Response `200`:
 }
 ```
 
-`invitation` is a full invitation object and `event` a full event object. Other guests are not included.
+`invitation` is a full invitation object, including the guest's `phone`, and `event` a full event object. Other guests are not included.
 
 Errors: `404` if no invitation has that token.
 
 ### `PATCH /api/invitations/:token`
 
-A guest accepts or declines their invitation. **No login.** The guest can call it again to change their answer.
+A guest accepts or declines their invitation. **No login needed.** The guest can call it again to change their answer.
 
 Request body:
 
-| Field       | Required | Type                         | Notes                                            |
-| ----------- | -------- | ---------------------------- | ------------------------------------------------ |
-| `status`    | yes      | `"accepted"` or `"declined"` | `"pending"` cannot be sent                       |
-| `firstName` | no       | string or `null`             | Left out: the name the host entered is kept      |
-| `lastName`  | no       | string or `null`             | Trimmed, at most 100 characters; `""` means none |
+| Field       | Required | Type                         | Notes                                                                              |
+| ----------- | -------- | ---------------------------- | ---------------------------------------------------------------------------------- |
+| `status`    | yes      | `"accepted"` or `"declined"` | `"pending"` cannot be sent                                                         |
+| `firstName` | no       | string or `null`             | Left out: the name the host entered is kept                                        |
+| `lastName`  | no       | string or `null`             | Trimmed, at most 100 characters; `""` means none                                   |
+| `phone`     | no       | string or `null`             | Left out: the number on file is kept. Same rules as when inviting; `""` means none |
 
 ```json
-{ "status": "accepted", "firstName": "Grace", "lastName": "Hopper" }
+{ "status": "accepted", "firstName": "Grace", "lastName": "Hopper", "phone": "+1 555 010 0199" }
 ```
 
 Rules:
 
 - If the event has `rsvpEnabled: false`, every answer is refused with `409`.
 - If the event has a `maxGuests` and that many guests have already accepted, accepting is refused with `409`. Declining always works, and a guest who has already accepted keeps their spot.
-- `email`, `eventId` and `token` cannot be changed; sending them has no effect.
+- `email`, `eventId`, `token`, `userId` and `emailSentAt` cannot be changed; sending them has no effect.
+- **Being logged in makes no difference:** whoever holds the link answers for the invited guest, and `userId` stays what it is. An invitation is only ever in the account of the user with the invited email (see "Matching by email" under inviting guests).
 
 Response `200`: the same shape as `GET /api/invitations/:token`, with the new `status` and `respondedAt`.
 
@@ -803,14 +878,26 @@ export const uploadImage = async (file: File) =>
   ).url
 
 // Host only. Guests who were already invited come back in alreadyInvited, not as an error.
+// An invitation that comes back with emailSentAt: null was stored but not emailed.
 export const inviteGuests = (eventId: string, guests: GuestInput[]) =>
   api<{ invitations: Invitation[]; alreadyInvited: string[] }>(`/events/${eventId}/invitations`, {
     method: 'POST',
-    body: JSON.stringify({ guests }),
+    body: JSON.stringify({ guests, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+  })
+
+// Host only. Throws with a message for the host when the email cannot be sent.
+export const sendInvitationEmail = (eventId: string, invitationId: string) =>
+  api<Invitation>(`/events/${eventId}/invitations/${invitationId}/send`, {
+    method: 'POST',
+    body: JSON.stringify({ timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
   })
 
 export const getInvitations = async (eventId: string) =>
   (await api<{ invitations: Invitation[] }>(`/events/${eventId}/invitations`)).invitations
+
+// Host only: the host puts themselves on the guest list as going. removeInvitation undoes it.
+export const attendOwnEvent = (eventId: string) =>
+  api<{ invitation: Invitation }>(`/events/${eventId}/invitations/me`, { method: 'PUT' })
 
 export const removeInvitation = (eventId: string, invitationId: string) =>
   api<void>(`/events/${eventId}/invitations/${invitationId}`, { method: 'DELETE' })
@@ -822,7 +909,12 @@ export const getInvitation = (token: string) =>
 // Throws "This event is full" or "This event is not taking responses" when the answer is refused.
 export const answerInvitation = (
   token: string,
-  answer: { status: 'accepted' | 'declined'; firstName?: string | null; lastName?: string | null },
+  answer: {
+    status: 'accepted' | 'declined'
+    firstName?: string | null
+    lastName?: string | null
+    phone?: string | null
+  },
 ) =>
   api<InvitationWithEvent>(`/invitations/${encodeURIComponent(token)}`, {
     method: 'PATCH',
@@ -875,6 +967,7 @@ Update this file whenever an endpoint or a validation rule changes. The source o
 - Which routes need a login: the ones with `requireAuth` (`src/middleware/require-auth.ts`)
 - Input validation: `src/schemas/events-schema.ts`, `src/schemas/invitations-schema.ts`, `src/schemas/auth-schema.ts`
 - Business rules: `src/services/events-service.ts`, `src/services/invitations-service.ts`, `src/services/auth-service.ts`, `src/services/uploads-service.ts`
+- Invitation emails: what they say in `src/mail/invitation-email.ts`, how they are sent in `src/mail/index.ts`
 - Uploaded images: which files are accepted in `src/storage/image-type.ts`, where they are kept in `src/storage/index.ts`
 - GitHub and Google specifics: `src/auth/oauth-providers.ts`
 - Error responses: `src/middleware/error-handler.ts`

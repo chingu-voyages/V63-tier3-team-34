@@ -7,7 +7,8 @@ interface EventMetricsProps {
     maxGuests?: number
     admissionPrice?: number
   }
-  attendees: Attendee[]
+  /** Only what the metrics read: the guest list of the event page has more on each guest. */
+  attendees: Pick<Attendee, 'status' | 'checkedInAt' | 'referralSource' | 'referralOther'>[]
 }
 
 type AttendeeWithReferral = Attendee & {

@@ -22,11 +22,8 @@ import {
 } from 'lucide-react'
 import StatCard from './StatCard'
 import EventCard, { EventCardSkeleton } from './EventCard'
-import { exampleUsers } from './exampleUsers'
 import CreateEvent from './CreateEvent'
-import type { EventData } from './CreateEvent'
-import type { InvitedGuest } from './CreateEvent'
-import type { Attendee } from '../../types/event'
+import type { EventData, InvitedGuest } from './CreateEvent'
 import EventDetails, { EventDetailsSkeleton } from './EventDetails'
 import MyInvitations from './Invitations'
 import type { Event, InvitationResponse } from '../../types/event'
@@ -43,6 +40,7 @@ import {
   type EventList,
   updateEvent,
 } from '@/lib/events'
+import { inviteGuests } from '@/lib/invitations'
 import { toEventForm, toEventInput } from './eventForm'
 import { discardEventDraft, readEventDraft } from './eventDraft'
 import DashboardBanner from './DashboardBanner'
@@ -74,8 +72,7 @@ export default function EventsDashboard({ account }: { account: User }) {
   const { logout } = useAuth()
   const navigate = useNavigate()
   // One page of the signed-in user's own events, from GET /api/events: the server does the
-  // paging, the status filter and the search. Changes made on this page (edits, attendees,
-  // check-ins) are still kept in this state only and are not saved to the server.
+  // paging, the status filter and the search.
   const [events, setEvents] = useState<Event[]>([])
   const [loaded, setLoaded] = useState<LoadedList | null>(null)
   // Counts of all the user's events by status. Kept while another page or filter loads.
@@ -115,11 +112,15 @@ export default function EventsDashboard({ account }: { account: User }) {
   }
   const [currentPage, setCurrentPage] = useState(1)
   const [showSuccessModal, setShowSuccessModal] = useState(false)
+  // What else there is to say in that modal: what became of the guests of a new event.
+  const [savedNote, setSavedNote] = useState('')
   // The ids of the events this user is invited to. The API cannot list those yet, so there are
   // none and "My Invitations" stays empty.
   const [invitationIds, setInvitationIds] = useState<string[]>([])
 
-  const availableUsers: InvitedGuest[] = exampleUsers
+  // Who is checked in, by invitation id, and since when. The server does not store check-ins
+  // yet, so they last as long as this page is open.
+  const [checkIns, setCheckIns] = useState<Record<string, string>>({})
 
   // Attendees are still local data with numeric ids (the API's invitations are not used here
   // yet), so the signed-in account answers invitations under a stand-in id.
@@ -268,8 +269,43 @@ export default function EventsDashboard({ account }: { account: User }) {
     retryLoadingEvents()
   }
 
+  // Invites the guests that were put on the list of a new event, and returns what to tell the
+  // host about it. Never rejects: by now the event is saved, and a failure here must not look
+  // like a failed save, which the form would offer to repeat, creating the event twice.
+  const inviteListedGuests = async (eventId: string, listed: InvitedGuest[]): Promise<string> => {
+    // The form keeps the host off the list, but a list that was filled in before signing in
+    // (the guest demo) can have them on it. The server would refuse the whole list for it.
+    const own = account.email.toLowerCase()
+    const guests = listed.filter((guest) => guest.email.toLowerCase() !== own)
+    const selfNote =
+      guests.length < listed.length ? ' Your own email address was left out: you are the host.' : ''
+    // No request at all for an event without guests.
+    if (guests.length === 0) return selfNote.trim()
+    try {
+      const { invitations } = await inviteGuests(
+        eventId,
+        guests.map((guest) => ({
+          email: guest.email,
+          firstName: guest.firstName || null,
+          lastName: guest.lastName || null,
+          phone: guest.phone || null,
+        })),
+      )
+      const count = (n: number) => (n === 1 ? '1 guest' : `${n} guests`)
+      const notEmailed = invitations.filter((invitation) => !invitation.emailSentAt).length
+      if (notEmailed === 0) {
+        return `${count(invitations.length)} ${invitations.length === 1 ? 'was' : 'were'} emailed an invitation.${selfNote}`
+      }
+      return `${count(invitations.length)} ${invitations.length === 1 ? 'is' : 'are'} invited, but ${notEmailed === invitations.length ? 'the emails' : `${notEmailed} of the emails`} could not be sent. Send them again from the Attendees section of the event.${selfNote}`
+    } catch {
+      return 'The event is saved, but its guests could not be invited. Invite them again from the Attendees section of the event.'
+    }
+  }
+
   const handleCreate = async (form: EventData) => {
     const created = toDashboardEvent(await createEvent(toEventInput(form)))
+    // Before the event's page opens, so that its guest list already has them.
+    setSavedNote(await inviteListedGuests(created.id, form.invitedGuests ?? []))
     // Straight to the new event's page: in the list it sits wherever its date puts it, which
     // can be pages away, and "I saved it, where is it?" should not need a search.
     const opened = detailsOpened + 1
@@ -289,6 +325,7 @@ export default function EventsDashboard({ account }: { account: User }) {
   const handleUpdate = async (form: EventData) => {
     if (!selectedEvent) return
     await updateEvent(selectedEvent.id, toEventInput(form, selectedEvent))
+    setSavedNote('')
     showSavedEvents()
     setShowSuccessModal(true)
   }
@@ -340,113 +377,10 @@ export default function EventsDashboard({ account }: { account: User }) {
     setInvitationIds((prevIds) => prevIds.filter((id) => id !== eventId))
   }
 
-  // Invite selected users to the selected event
-  const handleInviteAttendees = (newAttendees: Attendee[]) => {
-    if (!selectedEvent) return
-
-    setEvents((prevEvents) =>
-      prevEvents.map((event) => {
-        if (event.id !== selectedEvent.id) return event
-
-        const existingAttendees = event.attendees ?? []
-
-        const uniqueNewAttendees = newAttendees.filter(
-          (newAttendee) =>
-            !existingAttendees.some(
-              (existingAttendee) =>
-                existingAttendee.id === newAttendee.id ||
-                existingAttendee.email.toLowerCase() === newAttendee.email.toLowerCase(),
-            ),
-        )
-
-        return {
-          ...event,
-          attendees: [...existingAttendees, ...uniqueNewAttendees],
-        }
-      }),
-    )
-
-    setSelectedEvent((prevEvent) => {
-      if (!prevEvent) return prevEvent
-
-      const existingAttendees = prevEvent.attendees ?? []
-
-      const uniqueNewAttendees = newAttendees.filter(
-        (newAttendee) =>
-          !existingAttendees.some(
-            (existingAttendee) =>
-              existingAttendee.id === newAttendee.id ||
-              existingAttendee.email.toLowerCase() === newAttendee.email.toLowerCase(),
-          ),
-      )
-
-      return {
-        ...prevEvent,
-        attendees: [...existingAttendees, ...uniqueNewAttendees],
-      }
-    })
-  }
-
-  // Remove an attendee from the selected event
-  const handleRemoveAttendee = (attendeeId: number) => {
-    if (!selectedEvent) return
-
-    setEvents((prevEvents) =>
-      prevEvents.map((event) =>
-        event.id === selectedEvent.id
-          ? {
-              ...event,
-              attendees: (event.attendees ?? []).filter((attendee) => attendee.id !== attendeeId),
-            }
-          : event,
-      ),
-    )
-
-    setSelectedEvent((prevEvent) =>
-      prevEvent
-        ? {
-            ...prevEvent,
-            attendees: (prevEvent.attendees ?? []).filter((attendee) => attendee.id !== attendeeId),
-          }
-        : prevEvent,
-    )
-  }
-
-  // Toggle attendee check-in status
-  const handleCheckInAttendee = (attendeeId: number) => {
-    const updateAttendee = (attendee: Attendee): Attendee => {
-      // Only accepted attendees can be checked in
-      if (attendee.id !== attendeeId || attendee.status !== 'Accepted') {
-        return attendee
-      }
-
-      // Toggle check-in status
-      return {
-        ...attendee,
-        checkedInAt: attendee.checkedInAt ? null : new Date().toISOString(),
-      }
-    }
-
-    // Update the main events array
-    setEvents((previousEvents) =>
-      previousEvents.map((event) =>
-        event.id === selectedEvent?.id
-          ? {
-              ...event,
-              attendees: event.attendees?.map(updateAttendee),
-            }
-          : event,
-      ),
-    )
-
-    // Update the currently selected event
-    setSelectedEvent((previousEvent) =>
-      previousEvent
-        ? {
-            ...previousEvent,
-            attendees: previousEvent.attendees?.map(updateAttendee),
-          }
-        : null,
+  // Check a guest in, or out again
+  const handleToggleCheckIn = (invitationId: string) => {
+    setCheckIns(({ [invitationId]: checkedInAt, ...others }) =>
+      checkedInAt ? others : { ...others, [invitationId]: new Date().toISOString() },
     )
   }
 
@@ -961,10 +895,8 @@ export default function EventsDashboard({ account }: { account: User }) {
             onEdit={() => setSelection('Edit Event')}
             onBack={closeEventDetails}
             onDelete={handleDelete}
-            availableUsers={availableUsers}
-            onInviteAttendees={handleInviteAttendees}
-            onRemoveAttendee={handleRemoveAttendee}
-            onCheckInAttendee={handleCheckInAttendee}
+            checkIns={checkIns}
+            onToggleCheckIn={handleToggleCheckIn}
           />
         )}
 
@@ -980,7 +912,12 @@ export default function EventsDashboard({ account }: { account: User }) {
 
         {/* Create Event */}
         {selection === 'Create Event' && (
-          <CreateEvent draft={draft ?? undefined} onSave={handleCreate} onCancel={handleCancel} />
+          <CreateEvent
+            draft={draft ?? undefined}
+            hostEmail={account.email}
+            onSave={handleCreate}
+            onCancel={handleCancel}
+          />
         )}
       </main>
       {/* Event Saved Success Modal */}
@@ -1016,6 +953,10 @@ export default function EventsDashboard({ account }: { account: User }) {
               Your event has been saved successfully. You can now view and manage it from your
               dashboard.
             </p>
+
+            {savedNote && (
+              <p className="mt-3 text-sm leading-relaxed font-medium text-slate-700">{savedNote}</p>
+            )}
 
             {/* Action Button */}
             <button

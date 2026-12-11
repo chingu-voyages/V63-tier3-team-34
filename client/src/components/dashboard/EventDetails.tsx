@@ -15,10 +15,13 @@ import {
   Search,
   Trash2,
   ClipboardList,
-  X,
+  Copy,
+  Mail,
+  MailWarning,
+  UserCheck,
 } from 'lucide-react'
 
-import type { Attendee, Registration, ReferralSource } from '../../types/event'
+import type { InvitationResponse, Registration, ReferralSource } from '../../types/event'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -36,16 +39,31 @@ import {
   fetchEventRegistrations,
   updateRegistration,
 } from '@/lib/events'
+import {
+  attendOwnEvent,
+  fetchEventInvitations,
+  invitationLink,
+  inviteGuests,
+  removeInvitation,
+  resendInvitationEmail,
+  type Invitation,
+} from '@/lib/invitations'
 import type { User } from '@/lib/auth'
-import type { EventData, InvitedGuest } from './CreateEvent'
+import type { EventData } from './CreateEvent'
+import InviteGuestDialog, { type GuestDetails } from './InviteGuestDialog'
 import EventMetrics from './EventMetrics'
+
+const responseOf: Record<Invitation['status'], InvitationResponse> = {
+  pending: 'Pending',
+  accepted: 'Accepted',
+  declined: 'Declined',
+}
 
 interface EventDetailsProps {
   event: EventData & {
     status?: string
     maxGuests?: number
     admissionPrice?: number
-    attendees?: Attendee[]
     rsvpEnabled?: boolean
     hostId?: string | null
   }
@@ -56,10 +74,13 @@ interface EventDetailsProps {
    * confirmation open and shows why (the messages of an `ApiError`).
    */
   onDelete?: () => Promise<void>
-  availableUsers?: InvitedGuest[]
-  onInviteAttendees?: (attendees: Attendee[]) => void
-  onRemoveAttendee?: (attendeeId: number) => void
-  onCheckInAttendee?: (attendeeId: number) => void
+  /**
+   * Which guests are checked in, by the id of their invitation, and since when. Check-ins are
+   * not saved on the server: the page that shows this one keeps them.
+   */
+  checkIns?: Record<string, string>
+  /** Checks a guest in or out. The button is left out when this is. */
+  onToggleCheckIn?: (invitationId: string) => void
   currentUser: User
   isHost: boolean
 }
@@ -77,15 +98,35 @@ interface EventDetailsProps {
 //   attendees?: Attendee[]
 // }
 
+/** A guest's profile picture, or their initials when they have none or it does not load. */
+function GuestAvatar({ url, initials }: { url: string | null; initials: string }) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null)
+  if (url && url !== failedUrl) {
+    return (
+      <img
+        src={url}
+        alt=""
+        // Some providers refuse to serve a picture to a page that says where it is shown.
+        referrerPolicy="no-referrer"
+        onError={() => setFailedUrl(url)}
+        className="h-11 w-11 shrink-0 rounded-full object-cover"
+      />
+    )
+  }
+  return (
+    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-sm font-bold text-indigo-700">
+      {initials}
+    </div>
+  )
+}
+
 export default function EventDetails({
   event,
   onEdit,
   onBack,
   onDelete,
-  availableUsers = [],
-  onInviteAttendees,
-  onRemoveAttendee,
-  onCheckInAttendee,
+  checkIns = {},
+  onToggleCheckIn,
   currentUser,
   isHost,
 }: EventDetailsProps) {
@@ -93,8 +134,14 @@ export default function EventDetails({
   const [isDeleteOpen, setIsDeleteOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState('')
-  const [searchTerm, setSearchTerm] = useState('')
-  const [selectedUsers, setSelectedUsers] = useState<number[]>([])
+  // The guests of the event, from the server. Only the host can load them. `null` until then.
+  const [invitations, setInvitations] = useState<Invitation[] | null>(null)
+  const [invitationsFailed, setInvitationsFailed] = useState(false)
+  const [invitationsAttempt, setInvitationsAttempt] = useState(0)
+  // What the last action on the guest list led to, and the guest an action is running for.
+  const [guestNotice, setGuestNotice] = useState('')
+  const [guestError, setGuestError] = useState('')
+  const [busyGuest, setBusyGuest] = useState<string | null>(null)
   const [selectedAttendeeStatus, setSelectedAttendeeStatus] = useState<
     'All' | 'Accepted' | 'Pending' | 'Declined'
   >('All')
@@ -116,7 +163,32 @@ export default function EventDetails({
   // Handle oragnaizer options
   const [activeTab, setActiveTab] = useState('registrations')
 
-  const attendees = event.attendees ?? []
+  const eventId = String(event.id)
+
+  // The host's own place on the guest list, which they take with "You are attending".
+  const ownEmail = currentUser.email.toLowerCase()
+  const ownInvitation = invitations?.find((invitation) => invitation.email === ownEmail)
+  const attending = ownInvitation?.status === 'accepted'
+
+  // The invitations in the shape the list below works with.
+  const attendees = (invitations ?? []).map((invitation) => ({
+    id: invitation.id,
+    firstName: invitation.firstName ?? '',
+    lastName: invitation.lastName ?? '',
+    email: invitation.email,
+    phone: invitation.phone,
+    status: responseOf[invitation.status],
+    checkedInAt: checkIns[invitation.id] ?? null,
+    token: invitation.token,
+    hasAccount: invitation.userId !== null,
+    avatarUrl: invitation.avatarUrl ?? null,
+    // The host, who put themselves on the list.
+    isYou: invitation.email === ownEmail,
+    // Only worth saying while the guest can still answer: an email to a guest who has answered
+    // is not missed, and the made-up guests of the sample events were never emailed.
+    emailMissing: invitation.status === 'pending' && invitation.emailSentAt === null,
+  }))
+  type Guest = (typeof attendees)[number]
 
   const acceptedAttendees = attendees.filter((attendee) => attendee.status === 'Accepted')
 
@@ -152,49 +224,97 @@ export default function EventDetails({
 
   const declinedCount = attendees.filter((attendee) => attendee.status === 'Declined').length
 
-  // Exclude users who have already been invited
-  const availableToInvite = availableUsers.filter(
-    (user) =>
-      !attendees.some(
-        (attendee) =>
-          attendee.id === user.id || attendee.email.toLowerCase() === user.email.toLowerCase(),
-      ),
-  )
+  const reportGuestError = (error: unknown, fallback: string) => {
+    setGuestNotice('')
+    setGuestError(error instanceof ApiError ? error.messages.join(' ') : fallback)
+  }
 
-  // Search by first name, last name, or email
-  const filteredUsers = availableToInvite.filter((user) => {
-    const fullName = `${user.firstName} ${user.lastName}`.toLowerCase()
-    const search = searchTerm.toLowerCase()
+  // Invite the guest from the dialog. The server emails them their link.
+  const handleInvite = async (guest: GuestDetails) => {
+    // The server refuses it too; this says so before anything is sent.
+    if (guest.email === currentUser.email.toLowerCase()) {
+      return 'That is your own email address. You are hosting this event, so you cannot invite yourself.'
+    }
+    const result = await inviteGuests(eventId, [
+      {
+        email: guest.email,
+        firstName: guest.firstName || null,
+        lastName: guest.lastName || null,
+        phone: guest.phone || null,
+      },
+    ])
+    const [invited] = result.invitations
+    if (!invited) return `${guest.email} is already invited to this event.`
 
-    return fullName.includes(search) || user.email.toLowerCase().includes(search)
-  })
-
-  // Select or deselect a user
-  const toggleUserSelection = (userId: number) => {
-    setSelectedUsers((previous) =>
-      previous.includes(userId) ? previous.filter((id) => id !== userId) : [...previous, userId],
+    setInvitations((current) => [...(current ?? []), invited])
+    setGuestError('')
+    setGuestNotice(
+      invited.emailSentAt
+        ? `An invitation was emailed to ${invited.email}.`
+        : `${invited.email} is invited, but the email could not be sent. Send it again or copy their link below.`,
     )
   }
 
-  // Invite selected users
-  const handleInvite = () => {
-    const newAttendees: Attendee[] = availableToInvite
-      .filter((user) => selectedUsers.includes(user.id))
-      .map((user) => ({
-        id: user.id,
-        firstName: user.firstName,
-        lastName: user.lastName,
-        email: user.email,
-        status: 'Pending',
-      }))
-
-    if (newAttendees.length > 0) {
-      onInviteAttendees?.(newAttendees)
+  // The host says they are going themselves, or takes that back
+  const handleToggleAttending = async () => {
+    if (busyGuest) return
+    setBusyGuest('host')
+    try {
+      if (attending && ownInvitation) {
+        await removeInvitation(eventId, ownInvitation.id)
+        setInvitations((current) => current?.filter((item) => item.id !== ownInvitation.id) ?? null)
+        setGuestNotice('You are off the guest list.')
+      } else {
+        const own = await attendOwnEvent(eventId)
+        setInvitations((current) =>
+          current?.some((item) => item.id === own.id)
+            ? current.map((item) => (item.id === own.id ? own : item))
+            : [...(current ?? []), own],
+        )
+        setGuestNotice('You are on the guest list as going.')
+      }
+      setGuestError('')
+    } catch (error) {
+      reportGuestError(
+        error,
+        'Could not change whether you are attending. Check your connection and try again.',
+      )
+    } finally {
+      setBusyGuest(null)
     }
+  }
 
-    setSelectedUsers([])
-    setSearchTerm('')
-    setIsInviteModalOpen(false)
+  // Send a guest their invitation email again
+  const handleSendEmail = async (guest: Guest) => {
+    if (busyGuest) return
+    setBusyGuest(guest.id)
+    try {
+      const emailed = await resendInvitationEmail(eventId, guest.id)
+      setInvitations(
+        (current) => current?.map((item) => (item.id === emailed.id ? emailed : item)) ?? null,
+      )
+      setGuestError('')
+      setGuestNotice(`An invitation was emailed to ${emailed.email}.`)
+    } catch (error) {
+      reportGuestError(error, 'Could not send the email. Check your connection and try again.')
+    } finally {
+      setBusyGuest(null)
+    }
+  }
+
+  // Copy a guest's personal link, for the host to pass on themselves
+  const handleCopyLink = async (guest: Guest) => {
+    const link = invitationLink(guest.token)
+    setGuestError('')
+    try {
+      await navigator.clipboard.writeText(link)
+      setGuestNotice(
+        `The link for ${guest.email} was copied. Anyone who has it can answer for them.`,
+      )
+    } catch {
+      // No clipboard in this browser, or no permission: show the link to copy by hand.
+      setGuestNotice(`The link for ${guest.email}: ${link}`)
+    }
   }
 
   // Delete the event, once confirmed
@@ -272,9 +392,20 @@ export default function EventDetails({
     }
   }
 
-  // Remove an attendee
-  const handleRemoveAttendee = (attendee: Attendee) => {
-    onRemoveAttendee?.(attendee.id)
+  // Uninvite a guest: their link stops working
+  const handleRemoveAttendee = async (guest: Guest) => {
+    if (busyGuest) return
+    setBusyGuest(guest.id)
+    try {
+      await removeInvitation(eventId, guest.id)
+      setInvitations((current) => current?.filter((item) => item.id !== guest.id) ?? null)
+      setGuestError('')
+      setGuestNotice(`${guest.email} is no longer invited.`)
+    } catch (error) {
+      reportGuestError(error, 'Could not remove the guest. Check your connection and try again.')
+    } finally {
+      setBusyGuest(null)
+    }
   }
 
   //   const formattedDate = event.date
@@ -339,6 +470,25 @@ export default function EventDetails({
     }
   }, [event.id, event.rsvpEnabled, isHost])
 
+  // The guest list. It is separate from the registrations above, which are only loaded for
+  // an event that takes them.
+  useEffect(() => {
+    if (!isHost) return
+    let cancelled = false
+    fetchEventInvitations(eventId)
+      .then((loaded) => {
+        if (cancelled) return
+        setInvitations(loaded)
+        setInvitationsFailed(false)
+      })
+      .catch(() => {
+        if (!cancelled) setInvitationsFailed(true)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [eventId, isHost, invitationsAttempt])
+
   return (
     <div className={`${isHost === true ? 'mx-auto' : 'mx-auto w-full max-w-5xl'}`}>
       {/* Back Button */}
@@ -349,6 +499,7 @@ export default function EventDetails({
         <ArrowLeft size={18} />
         Back to Events
       </button>
+
       <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-lg shadow-slate-200/50">
         <div
           className={`${isHost === true ? 'flex flex-col 2xl:flex-row' : 'flex flex-col mx-w-4xl'}`}
@@ -869,17 +1020,57 @@ export default function EventDetails({
                             {attendees.length} Total
                           </div>
 
-                          {onInviteAttendees && (
-                            <button
-                              onClick={() => setIsInviteModalOpen(true)}
-                              className="flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700"
+                          {/* The host counts themselves in, or out again */}
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={attending}
+                            onClick={handleToggleAttending}
+                            disabled={invitations === null || busyGuest !== null}
+                            className="flex items-center gap-2.5 rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+                          >
+                            You are attending
+                            <span
+                              aria-hidden="true"
+                              className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+                                attending ? 'bg-green-600' : 'bg-slate-300'
+                              }`}
                             >
-                              <UserPlus size={17} />
-                              Invite Members
-                            </button>
-                          )}
+                              <span
+                                className={`absolute top-0.5 left-0.5 size-4 rounded-full bg-white shadow transition-transform ${
+                                  attending ? 'translate-x-4' : ''
+                                }`}
+                              />
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setIsInviteModalOpen(true)}
+                            className="flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700"
+                          >
+                            <UserPlus size={17} />
+                            Invite guest
+                          </button>
                         </div>
                       </div>
+
+                      {guestNotice && (
+                        <p
+                          role="status"
+                          className="mb-5 rounded-lg bg-indigo-50 px-4 py-3 text-sm break-words text-indigo-800"
+                        >
+                          {guestNotice}
+                        </p>
+                      )}
+                      {guestError && (
+                        <p
+                          role="alert"
+                          className="mb-5 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700"
+                        >
+                          {guestError}
+                        </p>
+                      )}
 
                       {/* Check-in Statistics */}
                       <div className="grid grid-cols-3 gap-3 mb-5">
@@ -1000,7 +1191,29 @@ export default function EventDetails({
                       </div>
 
                       {/* Attendee List */}
-                      {filteredAttendees.length > 0 ? (
+                      {invitations === null ? (
+                        invitationsFailed ? (
+                          <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-8 text-center">
+                            <p className="font-semibold text-slate-700">
+                              Could not load the guest list
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setInvitationsFailed(false)
+                                setInvitationsAttempt((attempt) => attempt + 1)
+                              }}
+                              className="mt-3 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-700"
+                            >
+                              Try again
+                            </button>
+                          </div>
+                        ) : (
+                          <p className="p-8 text-center text-sm text-slate-500">
+                            Loading the guest list...
+                          </p>
+                        )
+                      ) : filteredAttendees.length > 0 ? (
                         <div
                           className={`space-y-3 ${
                             filteredAttendees.length > 5 ? 'max-h-[450px] overflow-y-auto pr-2' : ''
@@ -1013,25 +1226,34 @@ export default function EventDetails({
                             >
                               {/* Attendee Information */}
                               <div className="flex min-w-0 items-center gap-3">
-                                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-sm font-bold text-indigo-700">
-                                  {attendee.firstName.charAt(0)}
-                                  {attendee.lastName.charAt(0)}
-                                </div>
+                                <GuestAvatar
+                                  url={attendee.avatarUrl}
+                                  // A guest who was invited by email only has no name yet.
+                                  initials={(
+                                    attendee.firstName.charAt(0) + attendee.lastName.charAt(0) ||
+                                    attendee.email.charAt(0)
+                                  ).toUpperCase()}
+                                />
 
                                 <div className="min-w-0">
-                                  <p className="font-semibold text-slate-800">
-                                    {attendee.firstName} {attendee.lastName}
+                                  <p className="truncate font-semibold text-slate-800">
+                                    {`${attendee.firstName} ${attendee.lastName}`.trim() ||
+                                      attendee.email}
+                                    {attendee.isYou && (
+                                      <span className="font-normal text-slate-500"> (you)</span>
+                                    )}
                                   </p>
                                   <p className="truncate text-sm text-slate-500">
                                     {attendee.email}
+                                    {attendee.phone && ` · ${attendee.phone}`}
                                   </p>
                                 </div>
 
                                 {/* Check-in Toggle Button */}
-                                {attendee.status === 'Accepted' && onCheckInAttendee && (
+                                {attendee.status === 'Accepted' && onToggleCheckIn && (
                                   <button
                                     type="button"
-                                    onClick={() => onCheckInAttendee(attendee.id)}
+                                    onClick={() => onToggleCheckIn(attendee.id)}
                                     className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition ${
                                       attendee.checkedInAt
                                         ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200'
@@ -1046,6 +1268,43 @@ export default function EventDetails({
 
                               {/* RSVP Status, Check-in, and Remove Button */}
                               <div className="flex flex-wrap items-center gap-3">
+                                {/* The invitation email did not go out: send it, or pass the link on */}
+                                {attendee.emailMissing && (
+                                  <>
+                                    <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-600">
+                                      <MailWarning size={14} />
+                                      Email not sent
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleSendEmail(attendee)}
+                                      disabled={busyGuest !== null}
+                                      aria-label={`Send the invitation email to ${attendee.email}`}
+                                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50"
+                                    >
+                                      <Mail size={14} />
+                                      {busyGuest === attendee.id ? 'Sending...' : 'Send email'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleCopyLink(attendee)}
+                                      aria-label={`Copy the invitation link of ${attendee.email}`}
+                                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-100"
+                                    >
+                                      <Copy size={14} />
+                                      Copy link
+                                    </button>
+                                  </>
+                                )}
+
+                                {/* The invited email is that of a user */}
+                                {attendee.hasAccount && (
+                                  <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700">
+                                    <UserCheck size={14} />
+                                    Has an account
+                                  </span>
+                                )}
+
                                 {/* RSVP Status */}
                                 {attendee.status === 'Accepted' && (
                                   <span className="inline-flex items-center gap-1.5 rounded-full bg-green-100 px-3 py-1.5 text-xs font-semibold text-green-700">
@@ -1069,15 +1328,16 @@ export default function EventDetails({
                                 )}
 
                                 {/* Remove Attendee */}
-                                {onRemoveAttendee && (
-                                  <button
-                                    onClick={() => handleRemoveAttendee(attendee)}
-                                    title="Remove attendee"
-                                    className="rounded-lg p-2 transition text-white text-xs bg-red-400 hover:bg-red-800"
-                                  >
-                                    Remove
-                                  </button>
-                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveAttendee(attendee)}
+                                  disabled={busyGuest !== null}
+                                  title="Remove attendee"
+                                  aria-label={`Remove ${attendee.email}`}
+                                  className="rounded-lg p-2 transition text-white text-xs bg-red-400 hover:bg-red-800 disabled:opacity-50"
+                                >
+                                  Remove
+                                </button>
                               </div>
                             </div>
                           ))}
@@ -1086,10 +1346,16 @@ export default function EventDetails({
                         <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-8 text-center">
                           <Users size={30} className="mx-auto mb-3 text-slate-400" />
 
-                          <p className="font-semibold text-slate-700">No attendees found</p>
+                          <p className="font-semibold text-slate-700">
+                            {attendees.length === 0
+                              ? 'No guests invited yet'
+                              : 'No attendees found'}
+                          </p>
 
                           <p className="mt-1 text-sm text-slate-500">
-                            Try changing your status filter or search term.
+                            {attendees.length === 0
+                              ? 'Invite a guest and they get an email with a link to answer.'
+                              : 'Try changing your status filter or search term.'}
                           </p>
                         </div>
                       )}
@@ -1101,135 +1367,13 @@ export default function EventDetails({
             {activeTab === 'metrics' && isHost && (
               <EventMetrics event={event} attendees={attendees} />
             )}
-            {/* Invite Members Modal */}
-            {isInviteModalOpen && (
-              <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
-                <div className="w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl">
-                  {/* Modal Header */}
-                  <div className="flex items-center justify-between border-b border-slate-100 p-6">
-                    <div>
-                      <h2 className="text-xl font-bold text-slate-900">Invite Members</h2>
-                      <p className="mt-1 text-sm text-slate-500">
-                        Select people to invite to {event.title}.
-                      </p>
-                    </div>
-
-                    <button
-                      onClick={() => {
-                        setIsInviteModalOpen(false)
-                        setSelectedUsers([])
-                        setSearchTerm('')
-                      }}
-                      className="rounded-lg p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
-                    >
-                      <X size={20} />
-                    </button>
-                  </div>
-
-                  {/* Search */}
-                  <div className="p-6 pb-3">
-                    <div className="relative">
-                      <Search
-                        size={18}
-                        className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
-                      />
-
-                      <input
-                        type="text"
-                        value={searchTerm}
-                        onChange={(e) => setSearchTerm(e.target.value)}
-                        placeholder="Search by name or email..."
-                        className="w-full rounded-lg border border-slate-200 py-3 pl-10 pr-4 text-sm outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
-                      />
-                    </div>
-
-                    <div className="mt-4 flex items-center justify-between">
-                      <p className="text-sm font-semibold text-slate-700">Available Members</p>
-
-                      <span className="text-xs font-medium text-indigo-600">
-                        {selectedUsers.length} selected
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* User List */}
-                  <div className="max-h-72 space-y-2 overflow-y-auto px-6 pb-5">
-                    {filteredUsers.length > 0 ? (
-                      filteredUsers.map((user) => {
-                        const isSelected = selectedUsers.includes(user.id)
-
-                        return (
-                          <button
-                            key={user.id}
-                            type="button"
-                            onClick={() => toggleUserSelection(user.id)}
-                            className={`flex w-full items-center justify-between rounded-xl border p-3 text-left transition ${
-                              isSelected
-                                ? 'border-indigo-300 bg-indigo-50'
-                                : 'border-slate-100 hover:border-indigo-200 hover:bg-slate-50'
-                            }`}
-                          >
-                            <div className="flex min-w-0 items-center gap-3">
-                              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-sm font-bold text-indigo-700">
-                                {user.firstName.charAt(0)}
-                                {user.lastName.charAt(0)}
-                              </div>
-
-                              <div className="min-w-0">
-                                <p className="truncate text-sm font-semibold text-slate-800">
-                                  {user.firstName} {user.lastName}
-                                </p>
-                                <p className="truncate text-xs text-slate-500">{user.email}</p>
-                              </div>
-                            </div>
-
-                            <div
-                              className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border ${
-                                isSelected
-                                  ? 'border-indigo-600 bg-indigo-600 text-white'
-                                  : 'border-slate-300 bg-white'
-                              }`}
-                            ></div>
-                          </button>
-                        )
-                      })
-                    ) : (
-                      <div className="py-8 text-center">
-                        <Users size={30} className="mx-auto mb-3 text-slate-300" />
-
-                        <p className="font-semibold text-slate-700">No members found</p>
-
-                        <p className="mt-1 text-sm text-slate-500">
-                          Try another name or email address.
-                        </p>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Modal Footer */}
-                  <div className="flex flex-col-reverse gap-3 border-t border-slate-100 bg-slate-50 p-5 sm:flex-row sm:justify-end">
-                    <button
-                      onClick={() => {
-                        setIsInviteModalOpen(false)
-                        setSelectedUsers([])
-                        setSearchTerm('')
-                      }}
-                      className="rounded-lg border border-slate-200 bg-white px-5 py-2.5 text-sm font-semibold text-slate-600 transition hover:bg-slate-100"
-                    >
-                      Cancel
-                    </button>
-
-                    <button
-                      onClick={handleInvite}
-                      disabled={selectedUsers.length === 0}
-                      className="rounded-lg bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      Invite {selectedUsers.length > 0 ? selectedUsers.length : ''} Members
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
+            <InviteGuestDialog
+              open={isInviteModalOpen}
+              onOpenChange={setIsInviteModalOpen}
+              description={`They get an email with a personal link to answer the invitation to ${event.title}.`}
+              submitLabel="Send invitation"
+              onSubmit={handleInvite}
+            />
           </div>
         </div>
       </div>

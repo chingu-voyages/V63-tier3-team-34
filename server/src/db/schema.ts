@@ -106,9 +106,16 @@ export const invitations = pgTable(
     // Optional: filled in by the host when inviting or by the guest when answering.
     firstName: text('first_name'),
     lastName: text('last_name'),
+    // Optional, like the names. Kept as it was typed: it is only shown to the host.
+    phone: text('phone'),
     status: text('status', { enum: invitationStatuses }).notNull().default('pending'),
     token: text('token').notNull().unique().$defaultFn(generateToken),
     respondedAt: timestamp('responded_at', { withTimezone: true }),
+    // The account of a guest who was signed in when they answered. Null for a guest who
+    // answered without signing in, and for everyone who has not answered yet.
+    userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
+    // When the invitation email last went out. Null when none was sent.
+    emailSentAt: timestamp('email_sent_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()

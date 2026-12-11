@@ -31,6 +31,8 @@ services:
       GITHUB_CLIENT_SECRET:
       GOOGLE_CLIENT_ID:
       GOOGLE_CLIENT_SECRET:
+      RESEND_API_KEY:
+      MAIL_FROM:
       SEED_SAMPLE_DATA:
     ports:
       - '${SERVER_PORT:-3000}:3000'

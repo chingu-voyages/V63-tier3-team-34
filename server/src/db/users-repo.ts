@@ -1,6 +1,13 @@
-import { and, eq } from 'drizzle-orm'
+import { and, eq, isNull } from 'drizzle-orm'
 import { db } from './index.js'
-import { oauthAccounts, users, type NewUser, type OAuthProvider, type User } from './schema.js'
+import {
+  invitations,
+  oauthAccounts,
+  users,
+  type NewUser,
+  type OAuthProvider,
+  type User,
+} from './schema.js'
 
 export interface OAuthIdentity {
   provider: OAuthProvider
@@ -14,6 +21,9 @@ export interface OAuthIdentity {
  * A login from a provider the user has not used before is attached to the existing user with the
  * same email, so signing in with two providers gives one user, not two.
  * That is only safe because callers pass an email the provider has verified.
+ *
+ * For the same reason a new user gets the invitations that were sent to their email before they
+ * had an account.
  */
 export async function findOrCreateUserByOAuthIdentity(identity: OAuthIdentity): Promise<User> {
   const { provider, providerAccountId, profile } = identity
@@ -40,6 +50,13 @@ export async function findOrCreateUserByOAuthIdentity(identity: OAuthIdentity): 
       .returning()
     const user =
       created ?? (await tx.select().from(users).where(eq(users.email, profile.email)).limit(1))[0]!
+
+    if (created) {
+      await tx
+        .update(invitations)
+        .set({ userId: created.id })
+        .where(and(eq(invitations.email, created.email), isNull(invitations.userId)))
+    }
 
     await tx.insert(oauthAccounts).values({ provider, providerAccountId, userId: user.id })
     return user

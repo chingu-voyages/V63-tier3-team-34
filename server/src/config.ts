@@ -18,6 +18,13 @@ export const config = {
   // or, when no bucket is named, as files in `uploadsDir` on this machine.
   gcsBucket: process.env.GCS_BUCKET || '',
   uploadsDir: path.resolve(process.env.UPLOADS_DIR || 'uploads'),
+  // Invitation emails go out through Resend (mail/index.ts). Without both values none is sent
+  // and the guest's link is written to the server log instead.
+  mail: {
+    resendApiKey: process.env.RESEND_API_KEY ?? '',
+    // The sender, an address on a domain that is verified in Resend: invites@example.com
+    from: process.env.MAIL_FROM ?? '',
+  },
   // A provider with no client id/secret is switched off; the server still starts without them.
   oauth: {
     github: {
