@@ -49,24 +49,23 @@ export async function listEventsForHost(
 }
 
 /**
- * One page of events across all hosts.
+ * One page of the events the viewer can see across all hosts: public events and their own.
+ * Private events of other hosts are left out; their guests are invited by email.
  */
-export async function listAllEvents({
-  page,
-  pageSize,
-  status,
-  isSample,
-  search,
-}: ListEventsQuery): Promise<EventList> {
+export async function listAllEvents(
+  viewerId: string,
+  { page, pageSize, status, isSample, search }: ListEventsQuery,
+): Promise<EventList> {
   const now = new Date()
 
   const [{ events, total }, counts] = await Promise.all([
     eventsRepo.findAllEventsPage(
+      viewerId,
       { status, isSample, search },
       { limit: pageSize, offset: (page - 1) * pageSize },
       now,
     ),
-    eventsRepo.countAllEventsByStatus(now),
+    eventsRepo.countAllEventsByStatus(viewerId, now),
   ])
 
   return {

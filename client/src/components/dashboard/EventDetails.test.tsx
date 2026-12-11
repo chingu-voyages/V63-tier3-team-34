@@ -1,7 +1,12 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { User } from '@/lib/auth'
-import { ApiError } from '@/lib/events'
+import {
+  ApiError,
+  fetchEventRegistrations,
+  fetchMyRegistration,
+  updateRegistration,
+} from '@/lib/events'
 import {
   attendOwnEvent,
   fetchEventInvitations,
@@ -16,6 +21,7 @@ vi.mock('@/lib/events', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/events')>()),
   fetchEventRegistrations: vi.fn(async () => []),
   fetchMyRegistration: vi.fn(async () => null),
+  updateRegistration: vi.fn(),
 }))
 vi.mock('@/lib/invitations', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/invitations')>()),
@@ -123,6 +129,8 @@ beforeEach(() => {
   vi.mocked(removeInvitation).mockReset().mockResolvedValue()
   vi.mocked(resendInvitationEmail).mockReset()
   writeText.mockClear()
+  vi.mocked(fetchEventRegistrations).mockClear()
+  vi.mocked(fetchMyRegistration).mockClear()
   Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
 })
 
@@ -449,5 +457,114 @@ describe('the guest list on the event page', () => {
     expect(screen.getByRole('button', { name: 'Checked In' })).toBeTruthy()
     expect(screen.getByText('1 of 1 attendees')).toBeTruthy()
     expect(screen.getByText('100%')).toBeTruthy()
+  })
+})
+
+describe('registration requests', () => {
+  const graceRequest = {
+    id: '5b0c9a8e-0000-4000-8000-000000000010',
+    eventId: event.id,
+    userId: '22222222-2222-4222-8222-222222222222',
+    firstName: 'Grace',
+    lastName: 'Hopper',
+    email: 'grace@example.com',
+    referralSource: 'Unknown' as const,
+    referralOther: null,
+    status: 'open' as const,
+    createdAt: '2026-11-25T07:08:57.482Z',
+  }
+  const visitor: User = { ...ada, id: graceRequest.userId, email: graceRequest.email }
+
+  const renderAs = (props: Partial<React.ComponentProps<typeof EventDetails>>) =>
+    render(
+      <EventDetails
+        event={{ ...event, isPublic: true, status: 'Upcoming' }}
+        onEdit={vi.fn()}
+        onBack={vi.fn()}
+        currentUser={visitor}
+        isHost={false}
+        {...props}
+      />,
+    )
+
+  it('lets a visitor register for a public upcoming event', async () => {
+    renderAs({})
+    expect(await screen.findByRole('button', { name: 'Register for Event' })).toBeTruthy()
+  })
+
+  it('shows no registration at all on a private event, which is by invitation only', async () => {
+    renderAs({ event: { ...event, isPublic: false, status: 'Upcoming' } })
+    expect(screen.getByRole('heading', { level: 1, name: event.title })).toBeTruthy()
+    expect(screen.queryByText('Event Registration')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Register for Event' })).toBeNull()
+    expect(screen.queryByText('Registration is closed')).toBeNull()
+    // Not even asked for.
+    await waitFor(() => expect(fetchMyRegistration).not.toHaveBeenCalled())
+  })
+
+  it('gives the host of a private event no Registrations tab', async () => {
+    renderAs({ event: { ...event, isPublic: false }, currentUser: ada, isHost: true })
+    expect(screen.queryByRole('tab', { name: 'Registrations' })).toBeNull()
+    // The guest list is the first tab instead.
+    expect(screen.getByRole('tab', { name: 'Attendees' }).getAttribute('aria-selected')).toBe(
+      'true',
+    )
+    expect(await screen.findByText('Grace Hopper')).toBeTruthy()
+    expect(fetchEventRegistrations).not.toHaveBeenCalled()
+  })
+
+  it('shows the tab it is given, and asks for another instead of switching', () => {
+    const onTabChange = vi.fn()
+    renderAs({ currentUser: ada, isHost: true, tab: 'metrics', onTabChange })
+    expect(screen.getByRole('tab', { name: 'Metrics' }).getAttribute('aria-selected')).toBe('true')
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Attendees' }))
+    expect(onTabChange).toHaveBeenCalledExactlyOnceWith('attendees')
+    expect(screen.getByRole('tab', { name: 'Metrics' }).getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('shows the first tab for one a private event does not have', () => {
+    renderAs({
+      event: { ...event, isPublic: false },
+      currentUser: ada,
+      isHost: true,
+      tab: 'registrations',
+      onTabChange: vi.fn(),
+    })
+    expect(screen.getByRole('tab', { name: 'Attendees' }).getAttribute('aria-selected')).toBe(
+      'true',
+    )
+  })
+
+  it('tells a visitor that a past event has ended', async () => {
+    renderAs({ event: { ...event, isPublic: true, status: 'Past' } })
+    expect(await screen.findByText('This event has ended')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Register for Event' })).toBeNull()
+  })
+
+  it('reloads the guest list when the host accepts a request', async () => {
+    vi.mocked(fetchEventRegistrations).mockResolvedValueOnce([graceRequest])
+    vi.mocked(updateRegistration).mockResolvedValueOnce({ ...graceRequest, status: 'accepted' })
+    renderAs({ currentUser: ada, isHost: true })
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Accept' }))
+    await waitFor(() => expect(fetchEventInvitations).toHaveBeenCalledTimes(2))
+    expect(updateRegistration).toHaveBeenCalledExactlyOnceWith(
+      event.id,
+      graceRequest.id,
+      'accepted',
+    )
+    expect(await screen.findByText('accepted')).toBeTruthy()
+  })
+
+  it('shows why the host could not accept, and keeps the request open', async () => {
+    vi.mocked(fetchEventRegistrations).mockResolvedValueOnce([graceRequest])
+    vi.mocked(updateRegistration).mockRejectedValueOnce(new ApiError(409, ['This event is full']))
+    renderAs({ currentUser: ada, isHost: true })
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Accept' }))
+    expect(await screen.findByText('This event is full')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Accept' })).toBeTruthy()
+    expect(fetchEventInvitations).toHaveBeenCalledTimes(1)
   })
 })

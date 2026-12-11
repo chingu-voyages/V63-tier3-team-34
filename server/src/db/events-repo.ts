@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gt, ilike, lte, sql, type SQL } from 'drizzle-orm'
+import { and, asc, count, desc, eq, gt, ilike, lte, or, sql, type SQL } from 'drizzle-orm'
 import type { EventStatus } from '../schemas/events-schema.js'
 import { db } from './index.js'
 import { events, type Event, type NewEvent } from './schema.js'
@@ -89,14 +89,23 @@ export async function findEventsPageByHostId(
 }
 
 /**
- * One page of events across all hosts.
+ * The events a user can see in the list of all events: the public ones, and their own. A
+ * private event is for its invited guests only, who get to it through their invitation link.
+ */
+const visibleTo = (viewerId: string): SQL =>
+  or(eq(events.isPublic, true), eq(events.hostId, viewerId))!
+
+/**
+ * One page of the events the viewer can see across all hosts: see `visibleTo`.
  */
 export async function findAllEventsPage(
+  viewerId: string,
   filter: EventFilter,
   page: { limit: number; offset: number },
   now: Date,
 ): Promise<{ events: Event[]; total: number }> {
   const where = and(
+    visibleTo(viewerId),
     filter.status && statusCondition(filter.status, now),
     filter.isSample === undefined ? undefined : eq(events.isSample, filter.isSample),
     filter.search ? ilike(events.title, `%${escapeLike(filter.search)}%`) : undefined,
@@ -125,9 +134,12 @@ export async function findAllEventsPage(
 }
 
 /**
- * Counts all events across every host.
+ * Counts the events the viewer can see across all hosts, as `findAllEventsPage` lists them.
  */
-export async function countAllEventsByStatus(now: Date): Promise<EventStatusCounts> {
+export async function countAllEventsByStatus(
+  viewerId: string,
+  now: Date,
+): Promise<EventStatusCounts> {
   const [row] = await db
     .select({
       all: count(),
@@ -136,6 +148,7 @@ export async function countAllEventsByStatus(now: Date): Promise<EventStatusCoun
       past: sql<number>`count(*) filter (where ${statusCondition('past', now)})::int`,
     })
     .from(events)
+    .where(visibleTo(viewerId))
 
   return row ?? { all: 0, upcoming: 0, ongoing: 0, past: 0 }
 }

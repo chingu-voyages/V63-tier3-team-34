@@ -1,5 +1,5 @@
 import { and, asc, count, eq, gte, inArray, isNotNull, ne } from 'drizzle-orm'
-import { db } from './index.js'
+import { db, type Database } from './index.js'
 import {
   events,
   invitations,
@@ -100,14 +100,18 @@ export interface GuestSpotState {
  * current state first and throws to refuse; like a guest's answer, it runs while the event is
  * locked, so the last free spot cannot be taken twice.
  *
+ * Pass `executor` to make this part of a transaction that is already open; `check` throwing then
+ * rolls that whole transaction back.
+ *
  * Returns undefined when the event does not exist.
  */
 export async function acceptAsGuest(
   eventId: string,
   guest: NewGuest & Pick<NewInvitation, 'userId'>,
   check: (state: GuestSpotState) => void,
+  executor: Pick<Database, 'transaction'> = db,
 ): Promise<Invitation | undefined> {
-  return db.transaction(async (tx) => {
+  return executor.transaction(async (tx) => {
     const [event] = await tx
       .select()
       .from(events)

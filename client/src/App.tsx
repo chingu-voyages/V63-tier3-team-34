@@ -27,7 +27,7 @@ function App() {
         <Routes>
           {/* Hosts only: creating and managing events needs a login. */}
           <Route
-            path="/eventdashboard"
+            path="/eventdashboard/*"
             element={<RequireAuth>{(user) => <EventDashboard account={user} />}</RequireAuth>}
           />
           {/* "Try Demo": the dashboard's create-event form for a visitor, who signs in to save. */}
