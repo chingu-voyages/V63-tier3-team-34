@@ -23,6 +23,9 @@ vi.mock('../db/invitations-repo.js', () => ({
   findInvitationByToken: vi.fn(),
   answerInvitationByToken: vi.fn(),
 }))
+vi.mock('../db/email-templates-repo.js', () => ({
+  findEmailTemplate: vi.fn(),
+}))
 vi.mock('../mail/index.js', () => ({
   mailer: { send: vi.fn() },
   get mailConfigured() {
@@ -47,6 +50,7 @@ const {
   findInvitationByToken,
   answerInvitationByToken,
 } = await import('../db/invitations-repo.js')
+const { findEmailTemplate } = await import('../db/email-templates-repo.js')
 const { mailer } = await import('../mail/index.js')
 const { findUserBySessionId } = await import('../db/sessions-repo.js')
 const { app } = await import('../app.js')
@@ -137,6 +141,8 @@ beforeEach(() => {
     )
   vi.mocked(countInvitationsEmailedSince).mockReset().mockResolvedValue(0)
   vi.mocked(mailer.send).mockReset().mockResolvedValue()
+  // The host has not written their own invitation, unless a test says so.
+  vi.mocked(findEmailTemplate).mockReset().mockResolvedValue(undefined)
   mail.configured = true
   vi.mocked(deleteInvitation).mockReset()
   vi.mocked(findInvitationByToken).mockReset()
@@ -502,6 +508,22 @@ describe('POST /api/events/:id/invitations/:invitationId/send', () => {
     expect(messages[0]!.text).toContain(linkOf(invitation))
     expect(res.body).toMatchObject({ id: invitation.id, email: 'grace@example.com' })
     expect(new Date(res.body.emailSentAt).getTime()).toBeGreaterThanOrEqual(before)
+  })
+
+  it('uses the host’s own template when they have one', async () => {
+    vi.mocked(findEmailTemplate).mockResolvedValue({
+      userId: host.id,
+      subject: 'See you, {{name}}?',
+      body: 'Dear {{name}}, come along!',
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    })
+    await send()
+    expect(findEmailTemplate).toHaveBeenCalledWith(host.id)
+    const [message] = vi.mocked(mailer.send).mock.calls[0]![0]
+    expect(message!.subject).toBe('See you, Grace?')
+    expect(message!.text.startsWith('Dear Grace, come along!\n')).toBe(true)
+    expect(message!.text).toContain(linkOf(invitation))
   })
 
   it('takes the time zone to show the date in', async () => {

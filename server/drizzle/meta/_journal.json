@@ -64,6 +64,13 @@
       "when": 1796963842964,
       "tag": "0008_attach_invitations_to_users_by_email",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796973089220,
+      "tag": "0009_add_email_templates",
+      "breakpoints": true
     }
   ]
 }

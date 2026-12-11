@@ -154,6 +154,25 @@ export const registrations = pgTable(
   (table) => [unique('registrations_event_id_user_id_unique').on(table.eventId, table.userId)],
 )
 
+/**
+ * The invitation email a host has written for their guests: one per host, used for every event
+ * they invite people to. A host without one gets the built-in email (mail/invitation-email.ts).
+ * Both fields may hold placeholders such as {{name}} (mail/email-template.ts); the body is
+ * Markdown.
+ */
+export const emailTemplates = pgTable('email_templates', {
+  userId: uuid('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  subject: text('subject').notNull(),
+  body: text('body').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true })
+    .notNull()
+    .defaultNow()
+    .$onUpdate(() => new Date()),
+})
+
 export type User = typeof users.$inferSelect
 export type NewUser = typeof users.$inferInsert
 export type Event = typeof events.$inferSelect
@@ -162,3 +181,4 @@ export type Invitation = typeof invitations.$inferSelect
 export type NewInvitation = typeof invitations.$inferInsert
 export type Registration = typeof registrations.$inferSelect
 export type NewRegistration = typeof registrations.$inferInsert
+export type EmailTemplate = typeof emailTemplates.$inferSelect
