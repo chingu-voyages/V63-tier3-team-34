@@ -58,13 +58,14 @@ eventsRouter.post('/:id/registrations', requireAuth, async (req, res) => {
   res.status(201).json(registration)
 })
 
-// Get the signed-in user's registration for an event.
+// Get the signed-in user's registration for an event: `null` when they have none.
 eventsRouter.get('/:id/registrations/me', requireAuth, async (req, res) => {
   const { id } = eventIdParamsSchema.parse(req.params)
 
   const registration = await registrationsService.getMyRegistration(id, req.user!.id)
 
-  res.json(registration)
+  // Without the `?? null` the body would be empty, which is not JSON.
+  res.json(registration ?? null)
 })
 
 // Organizer-only: list registrations for an event.

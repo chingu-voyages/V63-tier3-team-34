@@ -18,6 +18,8 @@ export interface Invitation {
   userId: string | null
   /** When the invitation email last went out. `null` when none was sent. */
   emailSentAt: string | null
+  /** When the host checked the guest in at the event. `null` for a guest who is not. */
+  checkedInAt: string | null
   /** The host's email template the guest is emailed with. `null` for the standard email. */
   templateId: string | null
   /**
@@ -97,7 +99,6 @@ export async function fetchEventInvitations(eventId: string): Promise<Invitation
   return ((await response.json()) as { invitations: Invitation[] }).invitations
 }
 
-/** Uninvites a guest: their link stops working. */
 /**
  * The signed-in user's own invitation to an event, or null when they are not invited. It has
  * the token of their RSVP link.
@@ -108,6 +109,7 @@ export async function fetchMyInvitation(eventId: string): Promise<Invitation | n
   return ((await response.json()) as { invitation: Invitation | null }).invitation
 }
 
+/** Uninvites a guest: their link stops working. */
 export async function removeInvitation(eventId: string, invitationId: string): Promise<void> {
   const response = await fetch(`${invitationsUrl(eventId)}/${encodeURIComponent(invitationId)}`, {
     method: 'DELETE',
@@ -122,6 +124,23 @@ export async function removeInvitation(eventId: string, invitationId: string): P
  */
 export async function attendOwnEvent(eventId: string): Promise<Invitation> {
   const response = await fetch(`${invitationsUrl(eventId)}/me`, { method: 'PUT' })
+  if (!response.ok) throw await toApiError(response)
+  return ((await response.json()) as { invitation: Invitation }).invitation
+}
+
+/**
+ * Checks a guest in at the event, or out again. The server keeps it, with the time. Rejects with
+ * an ApiError when refused: only a guest who accepted can be checked in.
+ */
+export async function setGuestCheckedIn(
+  eventId: string,
+  invitationId: string,
+  checkedIn: boolean,
+): Promise<Invitation> {
+  const response = await fetch(
+    `${invitationsUrl(eventId)}/${encodeURIComponent(invitationId)}`,
+    jsonRequest('PATCH', { checkedIn }),
+  )
   if (!response.ok) throw await toApiError(response)
   return ((await response.json()) as { invitation: Invitation }).invitation
 }

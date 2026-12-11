@@ -16,9 +16,9 @@ export interface InvitationWithEvent {
   event: Event
 }
 
-/** What a guest's answer may change. */
+/** What a guest's answer may change. `checkedInAt` only to clear it, for an answer that is no longer yes. */
 export type InvitationAnswer = Pick<Invitation, 'status' | 'respondedAt'> &
-  Partial<Pick<Invitation, 'firstName' | 'lastName' | 'phone'>>
+  Partial<Pick<Invitation, 'firstName' | 'lastName' | 'phone' | 'checkedInAt'>>
 
 /** What `answerInvitationByToken` shows its `decide` callback. */
 export interface InvitationState extends InvitationWithEvent {
@@ -198,6 +198,30 @@ export async function markInvitationsEmailed(ids: string[], sentAt: Date): Promi
     .set({ emailSentAt: sentAt })
     .where(inArray(invitations.id, ids))
     .returning()
+}
+
+/**
+ * Checks a guest in at `checkedInAt`, or out again with null, and returns the invitation as it
+ * is now. Only a guest who accepted is checked in: undefined when the event has no invitation
+ * with that id, or when it is to be checked in and its guest has not accepted.
+ */
+export async function setInvitationCheckedIn(
+  eventId: string,
+  id: string,
+  checkedInAt: Date | null,
+): Promise<Invitation | undefined> {
+  const [updated] = await db
+    .update(invitations)
+    .set({ checkedInAt })
+    .where(
+      and(
+        eq(invitations.id, id),
+        eq(invitations.eventId, eventId),
+        checkedInAt ? eq(invitations.status, 'accepted') : undefined,
+      ),
+    )
+    .returning()
+  return updated
 }
 
 /**

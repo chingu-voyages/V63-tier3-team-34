@@ -49,6 +49,7 @@ const pending: Invitation = {
   respondedAt: null,
   userId: null,
   emailSentAt: '2026-11-25T07:08:58.120Z',
+  checkedInAt: null,
   templateId: null,
   createdAt: '2026-11-25T07:08:57.482Z',
   updatedAt: '2026-11-25T07:08:58.120Z',
@@ -364,6 +365,53 @@ describe('the page behind a guest link', () => {
       screen.getByText('The host is not taking changes for this event at the moment.'),
     ).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Change my answer' })).toBeNull()
+  })
+
+  describe('for an event that has ended', () => {
+    // Over since the year 2000, with an end on the day it started.
+    const over: ApiEvent = {
+      ...gala,
+      startsAt: new Date(2000, 11, 5, 19, 0).toISOString(),
+      endsAt: new Date(2000, 11, 5, 23, 0).toISOString(),
+    }
+
+    it('takes no first answer', async () => {
+      const { fetchMock } = stubServer({ event: over })
+      open()
+      await screen.findByRole('heading', { level: 1, name: 'Annual Holiday Gala' })
+      expect(
+        screen.getByText('This event has ended, so it can no longer be answered.'),
+      ).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Accept' })).toHaveProperty('disabled', true)
+      expect(screen.getByRole('button', { name: 'Decline' })).toHaveProperty('disabled', true)
+      expect(answers(fetchMock)).toEqual([])
+      // When it ended is next to when it started.
+      expect(screen.getByText('7:00 PM – 11:00 PM')).toBeTruthy()
+    })
+
+    it.each(['accepted', 'declined'] as const)(
+      'shows a guest who %s their answer, with no way to change it',
+      async (status) => {
+        stubServer({ invitation: { ...pending, status }, event: over })
+        open()
+        expect(
+          await screen.findByRole('heading', {
+            name: status === 'accepted' ? 'You are going' : 'You declined',
+          }),
+        ).toBeTruthy()
+        expect(
+          screen.getByText('This event has ended, so your answer can no longer be changed.'),
+        ).toBeTruthy()
+        expect(screen.queryByRole('button', { name: 'Change my answer' })).toBeNull()
+      },
+    )
+
+    it('shows what the server says when the event ended while the page was open', async () => {
+      stubServer({ refuse: { status: 409, error: 'This event has already ended' } })
+      open()
+      fireEvent.click(await screen.findByRole('button', { name: 'Accept' }))
+      expect((await screen.findByRole('alert')).textContent).toBe('This event has already ended')
+    })
   })
 
   it('says so when the link does not work', async () => {

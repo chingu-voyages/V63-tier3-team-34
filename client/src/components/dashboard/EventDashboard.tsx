@@ -163,9 +163,6 @@ export default function EventsDashboard({ account }: { account: User }) {
   const [showSuccessModal, setShowSuccessModal] = useState(false)
   // What else there is to say in that modal: what became of the guests of a new event.
   const [savedNote, setSavedNote] = useState('')
-  // Who is checked in, by invitation id, and since when. The server does not store check-ins
-  // yet, so they last as long as this page is open.
-  const [checkIns, setCheckIns] = useState<Record<string, string>>({})
 
   const fullName = `${account.firstName} ${account.lastName}`.trim()
 
@@ -392,16 +389,9 @@ export default function EventsDashboard({ account }: { account: User }) {
     showSavedEvents({ replace: true })
   }
 
-  const handleCancel = () => {
-    console.log('Event creation cancelled')
-  }
-
-  // Check a guest in, or out again
-  const handleToggleCheckIn = (invitationId: string) => {
-    setCheckIns(({ [invitationId]: checkedInAt, ...others }) =>
-      checkedInAt ? others : { ...others, [invitationId]: new Date().toISOString() },
-    )
-  }
+  // Giving up on a new event: back to the list the form was opened from. Leaving the page is
+  // what empties the form, and what drops a draft from the demo (see `draftShown`).
+  const handleCancel = () => navigate(dashboardPath(eventsView))
 
   // Where the events on screen sit in the whole list
   const startIndex = (currentPage - 1) * EVENTS_PER_PAGE
@@ -829,8 +819,6 @@ export default function EventsDashboard({ account }: { account: User }) {
             onEdit={() => navigate(eventPath(selectedEvent.id, 'edit'))}
             onBack={closeEventDetails}
             onDelete={handleDelete}
-            checkIns={checkIns}
-            onToggleCheckIn={handleToggleCheckIn}
           />
         )}
 

@@ -120,6 +120,9 @@ export const invitations = pgTable(
     userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
     // When the invitation email last went out. Null when none was sent.
     emailSentAt: timestamp('email_sent_at', { withTimezone: true }),
+    // When the host checked the guest in at the event. Null for a guest who is not checked in;
+    // only a guest who accepted can be, and it is cleared when they change their answer.
+    checkedInAt: timestamp('checked_in_at', { withTimezone: true }),
     // The host's template the guest is emailed with, picked when inviting. Null for the
     // built-in email, also once the template has been deleted.
     templateId: uuid('template_id').references(() => emailTemplates.id, { onDelete: 'set null' }),

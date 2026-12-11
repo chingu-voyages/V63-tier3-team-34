@@ -18,7 +18,24 @@ export interface EventList {
 
 const eventNotFound = (): HttpError => new HttpError(404, 'Event not found')
 
+const HOUR_MS = 60 * 60 * 1000
+
+/** Whether the event is over: the same rule as the "past" status of the event lists. */
+export function hasEnded(event: Pick<Event, 'startsAt' | 'endsAt'>, now = new Date()): boolean {
+  const endsAt =
+    event.endsAt ?? new Date(event.startsAt.getTime() + eventsRepo.OPEN_ENDED_EVENT_HOURS * HOUR_MS)
+  return endsAt <= now
+}
+
+/** What a request gets that invites to, or answers for, an event that is over. */
+export const eventEnded = (): HttpError => new HttpError(409, 'This event has already ended')
+
+/** An event cannot be put in the past: neither a new one, nor one whose start is moved. */
+const startsInThePast = (): HttpError =>
+  new HttpError(400, 'Validation failed', ['startsAt must be in the future'])
+
 export async function createEvent(input: CreateEventInput, hostId: string): Promise<Event> {
+  if (input.startsAt < new Date()) throw startsInThePast()
   return eventsRepo.createEvent({ ...input, hostId })
 }
 
@@ -141,6 +158,15 @@ export async function updateEvent(
   const endsAt = input.endsAt === undefined ? existing.endsAt : input.endsAt
   if (endsAt && endsAt < startsAt) {
     throw new HttpError(400, 'Validation failed', ['endsAt must be after startsAt'])
+  }
+  // Only a start that is moved: an event that has started can still have its other fields
+  // changed, with the start it has.
+  if (
+    input.startsAt &&
+    input.startsAt.getTime() !== existing.startsAt.getTime() &&
+    input.startsAt < new Date()
+  ) {
+    throw startsInThePast()
   }
 
   const event = await eventsRepo.updateEvent(id, input)

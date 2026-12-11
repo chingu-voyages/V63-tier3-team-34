@@ -74,6 +74,12 @@ export const inviteGuestsSchema = z.object(
 /** Sending a guest's email again. The body may be left out altogether. */
 export const sendInvitationSchema = z.object({ timeZone: timeZone.optional() }, bodyError)
 
+/** The host checks a guest in (`true`) or out again (`false`). */
+export const checkInSchema = z.object(
+  { checkedIn: z.boolean({ error: 'checkedIn must be true or false' }) },
+  bodyError,
+)
+
 export const eventInvitationParamsSchema = z.object({
   id: z.uuid({ error: 'id must be a valid UUID' }),
   invitationId: z.uuid({ error: 'invitationId must be a valid UUID' }),
