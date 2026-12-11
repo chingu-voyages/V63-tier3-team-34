@@ -169,6 +169,7 @@ function stubServer(
           respondedAt: null,
           userId: null,
           emailSentAt: emailsFail ? null : '2999-01-01T00:00:00.000Z',
+          templateId: null,
           createdAt: '2999-01-01T00:00:00.000Z',
           updatedAt: '2999-01-01T00:00:00.000Z',
         }))

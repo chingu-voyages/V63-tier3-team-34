@@ -1,3 +1,5 @@
+import { config } from '../config.js'
+
 /**
  * The placeholders a host can put in their invitation email, and the template they start from.
  * A placeholder is a name in double braces, such as {{name}}, and is replaced for each guest.
@@ -22,19 +24,35 @@ export const placeholderNames = [
 /** What {{name}} becomes for a guest whose name nobody gave: "Hi {{name}}," reads "Hi there,". */
 export const NAME_FALLBACK = 'there'
 
+/** How many templates one host can have. */
+export const MAX_TEMPLATES_PER_HOST = 20
+export const MAX_NAME_LENGTH = 60
 export const MAX_SUBJECT_LENGTH = 150
 export const MAX_BODY_LENGTH = 5000
+/** The longest request a host can make of the AI that writes a message (ai/). */
+export const MAX_PROMPT_LENGTH = 1000
 
 /**
- * Where a host starts when they have not written their own template yet. Until they save one,
- * their guests get the built-in email (invitation-email.ts).
+ * The picture at the top of the default template: a table set under flowers. It is a file of
+ * the client (client/public/images.jpg), which serves it at its own address, so the email
+ * links to it there. Like any image in an email it has to be reachable by the guest's mail
+ * program: on a developer's machine the address is on localhost, and only the preview shows it.
+ */
+export const DEFAULT_TEMPLATE_IMAGE_URL = `${config.clientOrigin}/images.jpg`
+
+/**
+ * Where a new template starts: a picture, a headline and one paragraph, to use as it is or to
+ * rewrite. Guests who are invited without a template get the built-in email
+ * (invitation-email.ts).
  */
 export const DEFAULT_INVITATION_TEMPLATE = {
   subject: "{{name}}, you're invited to {{event}}",
   body: [
-    'Hi {{name}},',
+    `![A table set for you](${DEFAULT_TEMPLATE_IMAGE_URL})`,
     '',
-    "I'd love for you to join me at **{{event}}** on {{date}}. Let me know if you can make it!",
+    "# You're invited, {{name}}!",
+    '',
+    "There's a seat saved for you at **{{event}}** on {{date}}, and it wouldn't be the same without you. Expect good company, easy conversation and the kind of moments you'll be glad you didn't miss. The details are just below: tell me you're coming, and I'll take care of the rest.",
   ].join('\n'),
 }
 

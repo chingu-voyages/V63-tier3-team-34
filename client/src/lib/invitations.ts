@@ -18,6 +18,8 @@ export interface Invitation {
   userId: string | null
   /** When the invitation email last went out. `null` when none was sent. */
   emailSentAt: string | null
+  /** The host's email template the guest is emailed with. `null` for the standard email. */
+  templateId: string | null
   /**
    * The profile picture of that user's account, `null` when there is none. Only in what the
    * host gets (the guest list); the guest's own page does not have it.
@@ -69,10 +71,20 @@ export const invitationLink = (token: string): string =>
  * Invites guests to an event of the signed-in user. The server emails each new guest their
  * link. An email that fails is no error: look at `emailSentAt` of what comes back.
  */
-export async function inviteGuests(eventId: string, guests: GuestInput[]): Promise<InviteResult> {
+export async function inviteGuests(
+  eventId: string,
+  guests: GuestInput[],
+  // One of the host's email templates, for the email these guests get. Without one they get
+  // the standard email.
+  templateId?: string | null,
+): Promise<InviteResult> {
   const response = await fetch(
     invitationsUrl(eventId),
-    jsonRequest('POST', { guests, timeZone: browserTimeZone() }),
+    jsonRequest('POST', {
+      guests,
+      timeZone: browserTimeZone(),
+      ...(templateId ? { templateId } : {}),
+    }),
   )
   if (!response.ok) throw await toApiError(response)
   return (await response.json()) as InviteResult

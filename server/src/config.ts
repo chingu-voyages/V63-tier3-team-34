@@ -25,6 +25,12 @@ export const config = {
     // The sender, an address on a domain that is verified in Resend: invites@example.com
     from: process.env.MAIL_FROM ?? '',
   },
+  // The "write with AI" button of the email templates asks DeepSeek (ai/index.ts). Without a key
+  // the button is not offered.
+  ai: {
+    deepseekApiKey: process.env.DEEPSEEK_API_KEY ?? '',
+    deepseekModel: process.env.DEEPSEEK_MODEL || 'deepseek-chat',
+  },
   // A provider with no client id/secret is switched off; the server still starts without them.
   oauth: {
     github: {

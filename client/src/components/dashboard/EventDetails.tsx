@@ -51,6 +51,7 @@ import {
 } from '@/lib/invitations'
 import type { User } from '@/lib/auth'
 import type { EventData } from './CreateEvent'
+import EmailTemplateSelect from './EmailTemplateSelect'
 import InviteGuestDialog, { type GuestDetails } from './InviteGuestDialog'
 import EventMetrics from './EventMetrics'
 import { tabsOf, type EventTab } from './dashboardRoutes'
@@ -142,6 +143,8 @@ export default function EventDetails({
   onTabChange,
 }: EventDetailsProps) {
   const [isInviteModalOpen, setIsInviteModalOpen] = useState(false)
+  // Which of the host's email templates the invited guest gets; null for the standard email.
+  const [inviteTemplateId, setInviteTemplateId] = useState<string | null>(null)
   const [isDeleteOpen, setIsDeleteOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState('')
@@ -265,14 +268,18 @@ export default function EventDetails({
     if (guest.email === currentUser.email.toLowerCase()) {
       return 'That is your own email address. You are hosting this event, so you cannot invite yourself.'
     }
-    const result = await inviteGuests(eventId, [
-      {
-        email: guest.email,
-        firstName: guest.firstName || null,
-        lastName: guest.lastName || null,
-        phone: guest.phone || null,
-      },
-    ])
+    const result = await inviteGuests(
+      eventId,
+      [
+        {
+          email: guest.email,
+          firstName: guest.firstName || null,
+          lastName: guest.lastName || null,
+          phone: guest.phone || null,
+        },
+      ],
+      inviteTemplateId,
+    )
     const [invited] = result.invitations
     if (!invited) return `${guest.email} is already invited to this event.`
 
@@ -1475,7 +1482,13 @@ export default function EventDetails({
               description={`They get an email with a personal link to answer the invitation to ${event.title}.`}
               submitLabel="Send invitation"
               onSubmit={handleInvite}
-            />
+            >
+              {/* Only while the dialog is open, so that the templates are not asked for by
+                  every event page, and are up to date each time. */}
+              {isInviteModalOpen && (
+                <EmailTemplateSelect value={inviteTemplateId} onChange={setInviteTemplateId} />
+              )}
+            </InviteGuestDialog>
           </div>
         </div>
       </div>

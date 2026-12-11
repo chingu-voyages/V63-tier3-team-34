@@ -49,6 +49,7 @@ const pending: Invitation = {
   respondedAt: null,
   userId: null,
   emailSentAt: '2026-11-25T07:08:58.120Z',
+  templateId: null,
   createdAt: '2026-11-25T07:08:57.482Z',
   updatedAt: '2026-11-25T07:08:58.120Z',
 }

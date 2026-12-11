@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -34,6 +34,8 @@ interface InviteGuestDialogProps {
    * `ApiError`.
    */
   onSubmit: (guest: GuestDetails) => Promise<string | void> | string | void
+  /** More to ask, under the guest's fields: which email they get, for one. */
+  children?: ReactNode
 }
 
 const empty: GuestDetails = { firstName: '', lastName: '', email: '', phone: '' }
@@ -45,6 +47,7 @@ export default function InviteGuestDialog({
   description,
   submitLabel,
   onSubmit,
+  children,
 }: InviteGuestDialogProps) {
   const id = useId()
   const [guest, setGuest] = useState(empty)
@@ -157,6 +160,8 @@ export default function InviteGuestDialog({
               autoComplete="off"
             />
           </div>
+
+          {children}
 
           {error && (
             <p role="alert" className="text-sm text-destructive">

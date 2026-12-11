@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import {
   boolean,
+  index,
   integer,
   numeric,
   pgTable,
@@ -116,6 +117,9 @@ export const invitations = pgTable(
     userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
     // When the invitation email last went out. Null when none was sent.
     emailSentAt: timestamp('email_sent_at', { withTimezone: true }),
+    // The host's template the guest is emailed with, picked when inviting. Null for the
+    // built-in email, also once the template has been deleted.
+    templateId: uuid('template_id').references(() => emailTemplates.id, { onDelete: 'set null' }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true })
       .notNull()
@@ -155,23 +159,30 @@ export const registrations = pgTable(
 )
 
 /**
- * The invitation email a host has written for their guests: one per host, used for every event
- * they invite people to. A host without one gets the built-in email (mail/invitation-email.ts).
- * Both fields may hold placeholders such as {{name}} (mail/email-template.ts); the body is
- * Markdown.
+ * An invitation email a host has written for their guests. A host can have several and picks
+ * one when inviting; guests invited without one get the built-in email
+ * (mail/invitation-email.ts). The subject and the body may hold placeholders such as {{name}}
+ * (mail/email-template.ts); the body is Markdown.
  */
-export const emailTemplates = pgTable('email_templates', {
-  userId: uuid('user_id')
-    .primaryKey()
-    .references(() => users.id, { onDelete: 'cascade' }),
-  subject: text('subject').notNull(),
-  body: text('body').notNull(),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp('updated_at', { withTimezone: true })
-    .notNull()
-    .defaultNow()
-    .$onUpdate(() => new Date()),
-})
+export const emailTemplates = pgTable(
+  'email_templates',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    // What the host calls it, to tell their templates apart. Guests never see it.
+    name: text('name').notNull(),
+    subject: text('subject').notNull(),
+    body: text('body').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => [index('email_templates_user_id_idx').on(table.userId)],
+)
 
 export type User = typeof users.$inferSelect
 export type NewUser = typeof users.$inferInsert

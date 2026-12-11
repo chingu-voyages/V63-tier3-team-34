@@ -33,10 +33,14 @@ export interface InvitationState extends InvitationWithEvent {
  * (`userId`). Both emails are lower-cased, and a user's is verified by their login provider.
  * Someone who creates their account later gets theirs then (users-repo.ts). Nothing else sets
  * `userId`: an invitation is never in the account of a user with another email.
+ *
+ * `templateId` is kept on each invitation, so that emailing a guest again sends the same email.
  */
 export async function createInvitations(
   eventId: string,
   guests: NewGuest[],
+  // The host's template these guests are emailed with; null for the built-in email.
+  templateId: string | null = null,
 ): Promise<Invitation[]> {
   if (guests.length === 0) return []
   const accounts = await db
@@ -56,6 +60,7 @@ export async function createInvitations(
       guests.map((guest) => ({
         ...guest,
         eventId,
+        templateId,
         userId: userIdByEmail.get(guest.email) ?? null,
       })),
     )

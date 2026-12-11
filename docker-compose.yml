@@ -33,6 +33,8 @@ services:
       GOOGLE_CLIENT_SECRET:
       RESEND_API_KEY:
       MAIL_FROM:
+      DEEPSEEK_API_KEY:
+      DEEPSEEK_MODEL:
       SEED_SAMPLE_DATA:
     ports:
       - '${SERVER_PORT:-3000}:3000'

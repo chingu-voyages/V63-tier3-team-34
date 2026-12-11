@@ -68,6 +68,7 @@ const grace: Invitation = {
   respondedAt: '2026-11-26T07:08:57.482Z',
   userId: ada.id,
   emailSentAt: '2026-11-25T07:08:58.120Z',
+  templateId: null,
   createdAt: '2026-11-25T07:08:57.482Z',
   updatedAt: '2026-11-26T07:08:57.482Z',
 }
@@ -209,12 +210,58 @@ describe('the guest list on the event page', () => {
     expect((await screen.findByRole('status')).textContent).toBe(
       'An invitation was emailed to grace@example.com.',
     )
-    expect(inviteGuests).toHaveBeenCalledExactlyOnceWith(event.id, [
-      { email: 'grace@example.com', firstName: 'Grace', lastName: null, phone: null },
-    ])
+    // No template picked: the host has none, so there was no picker.
+    expect(inviteGuests).toHaveBeenCalledExactlyOnceWith(
+      event.id,
+      [{ email: 'grace@example.com', firstName: 'Grace', lastName: null, phone: null }],
+      null,
+    )
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(screen.getByText('Grace Hopper')).toBeTruthy()
     expect(screen.getByText('1 Total')).toBeTruthy()
+  })
+
+  it('invites with the email template the host picks in the dialog', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json({
+          templates: [
+            { id: 'template-friends', name: 'Friends', subject: 'Hi', body: 'Hi' },
+            { id: 'template-work', name: 'Work', subject: 'Hello', body: 'Hello' },
+          ],
+          default: { subject: '', body: '' },
+          placeholders: ['name'],
+          maxTemplates: 20,
+          aiEnabled: false,
+        }),
+      ),
+    )
+    vi.mocked(fetchEventInvitations).mockResolvedValue([])
+    vi.mocked(inviteGuests).mockResolvedValue({ invitations: [grace], alreadyInvited: [] })
+    renderDetails()
+    await screen.findByText('No guests invited yet')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Invite guest' }))
+    const dialog = screen.getByRole('dialog', { name: 'Invite a guest' })
+    const picker = (await within(dialog).findByLabelText('Invitation email')) as HTMLSelectElement
+    // The standard email, until the host picks one of theirs.
+    expect(picker.value).toBe('')
+    fireEvent.change(picker, { target: { value: 'template-work' } })
+    fireEvent.change(within(dialog).getByLabelText('Email'), {
+      target: { value: 'grace@example.com' },
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Send invitation' }))
+
+    await waitFor(() =>
+      expect(inviteGuests).toHaveBeenCalledExactlyOnceWith(
+        event.id,
+        [{ email: 'grace@example.com', firstName: null, lastName: null, phone: null }],
+        'template-work',
+      ),
+    )
+    vi.unstubAllGlobals()
+    window.localStorage.clear()
   })
 
   it('tells the host when the guest is invited but the email did not go out', async () => {

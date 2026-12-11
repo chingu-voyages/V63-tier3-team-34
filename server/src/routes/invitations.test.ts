@@ -1,7 +1,7 @@
 import request from 'supertest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { config } from '../config.js'
-import type { Event, Invitation, User } from '../db/schema.js'
+import type { EmailTemplate, Event, Invitation, User } from '../db/schema.js'
 
 // Whether the server has a mail provider. Tests switch it off to get the server of a developer
 // who has no Resend key.
@@ -97,6 +97,7 @@ const invitation: Invitation = {
   respondedAt: null,
   userId: null,
   emailSentAt: null,
+  templateId: null,
   createdAt: new Date('2026-11-20T00:00:00Z'),
   updatedAt: new Date('2026-11-20T00:00:00Z'),
 }
@@ -108,6 +109,16 @@ const alan: Invitation = {
   firstName: null,
   lastName: null,
   token: 'kq3ZcVbnT0O1p9u4mYx2Hg',
+}
+
+const template: EmailTemplate = {
+  id: '5e0c1a52-9d1b-4c8e-8a3c-2f6c1f2b9e77',
+  userId: host.id,
+  name: 'Friends',
+  subject: 'See you, {{name}}?',
+  body: 'Dear {{name}}, come along!',
+  createdAt: new Date('2026-12-01T00:00:00Z'),
+  updatedAt: new Date('2026-12-01T00:00:00Z'),
 }
 
 const linkOf = (guest: Invitation) => `${config.clientOrigin}/rsvp/${guest.token}`
@@ -162,9 +173,11 @@ describe('POST /api/events/:id/invitations', () => {
       guests: [{ email: ' Grace@Example.com ', firstName: ' Grace ', lastName: 'Hopper' }],
     })
     expect(res.status).toBe(201)
-    expect(createInvitations).toHaveBeenCalledWith(event.id, [
-      { email: 'grace@example.com', firstName: 'Grace', lastName: 'Hopper' },
-    ])
+    expect(createInvitations).toHaveBeenCalledWith(
+      event.id,
+      [{ email: 'grace@example.com', firstName: 'Grace', lastName: 'Hopper' }],
+      null,
+    )
     expect(res.body).toEqual({
       invitations: [
         {
@@ -179,6 +192,7 @@ describe('POST /api/events/:id/invitations', () => {
           respondedAt: null,
           userId: null,
           emailSentAt: expect.any(String),
+          templateId: null,
           createdAt: '2026-11-20T00:00:00.000Z',
           updatedAt: '2026-11-20T00:00:00.000Z',
           avatarUrl: null,
@@ -195,10 +209,14 @@ describe('POST /api/events/:id/invitations', () => {
         { email: 'alan@example.com', firstName: ' ', lastName: null },
       ],
     })
-    expect(createInvitations).toHaveBeenCalledWith(event.id, [
-      { email: 'grace@example.com' },
-      { email: 'alan@example.com', firstName: null, lastName: null },
-    ])
+    expect(createInvitations).toHaveBeenCalledWith(
+      event.id,
+      [
+        { email: 'grace@example.com' },
+        { email: 'alan@example.com', firstName: null, lastName: null },
+      ],
+      null,
+    )
   })
 
   it('stores a phone number as it was typed and a blank one as null', async () => {
@@ -208,10 +226,14 @@ describe('POST /api/events/:id/invitations', () => {
         { email: 'alan@example.com', phone: ' ' },
       ],
     })
-    expect(createInvitations).toHaveBeenCalledWith(event.id, [
-      { email: 'grace@example.com', phone: '+1 (555) 010-0199' },
-      { email: 'alan@example.com', phone: null },
-    ])
+    expect(createInvitations).toHaveBeenCalledWith(
+      event.id,
+      [
+        { email: 'grace@example.com', phone: '+1 (555) 010-0199' },
+        { email: 'alan@example.com', phone: null },
+      ],
+      null,
+    )
   })
 
   it('counts an email that appears twice in one request once, keeping the first entry', async () => {
@@ -222,10 +244,40 @@ describe('POST /api/events/:id/invitations', () => {
         { email: 'GRACE@example.com', firstName: 'Other' },
       ],
     })
-    expect(createInvitations).toHaveBeenCalledWith(event.id, [
-      { email: 'grace@example.com', firstName: 'Grace' },
-      { email: 'alan@example.com' },
-    ])
+    expect(createInvitations).toHaveBeenCalledWith(
+      event.id,
+      [{ email: 'grace@example.com', firstName: 'Grace' }, { email: 'alan@example.com' }],
+      null,
+    )
+  })
+
+  it('emails the guests with the template the host picked, and keeps it on their invitations', async () => {
+    vi.mocked(findEmailTemplate).mockResolvedValue(template)
+    vi.mocked(createInvitations).mockResolvedValue([{ ...invitation, templateId: template.id }])
+    const res = await invite({ guests: [{ email: 'grace@example.com' }], templateId: template.id })
+    expect(res.status).toBe(201)
+    expect(findEmailTemplate).toHaveBeenCalledWith(template.id, host.id)
+    expect(createInvitations).toHaveBeenCalledWith(
+      event.id,
+      [{ email: 'grace@example.com' }],
+      template.id,
+    )
+    const [message] = vi.mocked(mailer.send).mock.calls[0]![0]
+    expect(message!.subject).toBe('See you, Grace?')
+  })
+
+  it('invites nobody with a template that is not the host’s', async () => {
+    const res = await invite({ guests: [{ email: 'grace@example.com' }], templateId: template.id })
+    expect(res.status).toBe(404)
+    expect(res.body).toEqual({ error: 'Email template not found' })
+    expect(createInvitations).not.toHaveBeenCalled()
+    expect(mailer.send).not.toHaveBeenCalled()
+  })
+
+  it('refuses a templateId that is not an id', async () => {
+    const res = await invite({ guests: [{ email: 'grace@example.com' }], templateId: 'friends' })
+    expect(res.status).toBe(400)
+    expect(res.body.details).toEqual(['templateId must be a valid UUID'])
   })
 
   it('reports guests who were already invited instead of inviting them again', async () => {
@@ -510,20 +562,23 @@ describe('POST /api/events/:id/invitations/:invitationId/send', () => {
     expect(new Date(res.body.emailSentAt).getTime()).toBeGreaterThanOrEqual(before)
   })
 
-  it('uses the host’s own template when they have one', async () => {
-    vi.mocked(findEmailTemplate).mockResolvedValue({
-      userId: host.id,
-      subject: 'See you, {{name}}?',
-      body: 'Dear {{name}}, come along!',
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    })
+  it('sends the email of the template the guest was invited with', async () => {
+    vi.mocked(findInvitationById).mockResolvedValue({ ...invitation, templateId: template.id })
+    vi.mocked(findEmailTemplate).mockResolvedValue(template)
     await send()
-    expect(findEmailTemplate).toHaveBeenCalledWith(host.id)
+    expect(findEmailTemplate).toHaveBeenCalledWith(template.id, host.id)
     const [message] = vi.mocked(mailer.send).mock.calls[0]![0]
     expect(message!.subject).toBe('See you, Grace?')
     expect(message!.text.startsWith('Dear Grace, come along!\n')).toBe(true)
     expect(message!.text).toContain(linkOf(invitation))
+  })
+
+  it('sends the built-in email to a guest invited without a template, or whose template is gone', async () => {
+    await send()
+    expect(findEmailTemplate).not.toHaveBeenCalled()
+    expect(vi.mocked(mailer.send).mock.calls[0]![0][0]!.subject).toBe(
+      'Ada Lovelace invited you to Kickoff',
+    )
   })
 
   it('takes the time zone to show the date in', async () => {

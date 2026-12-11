@@ -1,7 +1,7 @@
 import * as emailTemplatesRepo from '../db/email-templates-repo.js'
 import * as invitationsRepo from '../db/invitations-repo.js'
 import type { InvitationWithEvent } from '../db/invitations-repo.js'
-import type { Event, Invitation, User } from '../db/schema.js'
+import type { EmailTemplate, Event, Invitation, User } from '../db/schema.js'
 import { HttpError } from '../errors/http-error.js'
 import { mailConfigured, mailer } from '../mail/index.js'
 import { buildInvitationEmail, invitationLink } from '../mail/invitation-email.js'
@@ -10,6 +10,7 @@ import type {
   InviteGuestsInput,
   SendInvitationInput,
 } from '../schemas/invitations-schema.js'
+import * as emailTemplatesService from './email-templates-service.js'
 import * as eventsService from './events-service.js'
 
 /**
@@ -59,6 +60,7 @@ async function emailNewInvitations(
   event: Event,
   host: User,
   timeZone: string | undefined,
+  template: EmailTemplate | null,
 ): Promise<Invitation[]> {
   if (invitations.length === 0) return invitations
   if (!mailConfigured) {
@@ -76,7 +78,6 @@ async function emailNewInvitations(
     }
     if (toEmail.length === 0) return invitations
 
-    const template = await emailTemplatesRepo.findEmailTemplate(host.id)
     await mailer.send(
       toEmail.map((invitation) =>
         buildInvitationEmail({ invitation, event, host, timeZone, template }),
@@ -98,14 +99,15 @@ async function emailNewInvitations(
 // token are for the guest: knowing the token is what proves who they are, so there is no login.
 
 /**
- * Invites the guests and emails each new one their link. The email is sent before this
+ * Invites the guests and emails each new one their link, with the host's template if one is
+ * given (`templateId`) and the built-in email otherwise. The email is sent before this
  * returns: on Cloud Run a server gets no CPU once it has answered, so nothing can be left for
  * afterwards. Guests who were already invited are not emailed again.
  */
 export async function inviteGuests(
   eventId: string,
   host: User,
-  { guests, timeZone }: InviteGuestsInput,
+  { guests, timeZone, templateId }: InviteGuestsInput,
 ): Promise<{ invitations: GuestListInvitation[]; alreadyInvited: string[] }> {
   const event = await eventsService.getEventForHost(eventId, host.id)
   // Both are lower-cased. Nothing is invited when the host is on the list: the client leaves
@@ -113,8 +115,15 @@ export async function inviteGuests(
   if (guests.some((guest) => guest.email === host.email)) {
     throw new HttpError(400, 'You cannot invite yourself to your own event')
   }
-  const created = await invitationsRepo.createInvitations(eventId, guests)
-  const invitations = await withAvatars(await emailNewInvitations(created, event, host, timeZone))
+  // The host's own email for these guests, when they picked one. Looked up before anyone is
+  // invited: with a template that is not theirs, nothing happens.
+  const template = templateId
+    ? await emailTemplatesService.getEmailTemplate(templateId, host.id)
+    : null
+  const created = await invitationsRepo.createInvitations(eventId, guests, template?.id ?? null)
+  const invitations = await withAvatars(
+    await emailNewInvitations(created, event, host, timeZone, template),
+  )
 
   const createdEmails = new Set(created.map((invitation) => invitation.email))
   const alreadyInvited = guests.map((guest) => guest.email).filter((e) => !createdEmails.has(e))
@@ -151,7 +160,10 @@ export async function sendInvitationEmail(
   }
 
   try {
-    const template = await emailTemplatesRepo.findEmailTemplate(host.id)
+    // The same email as the first time: the template the guest was invited with.
+    const template = invitation.templateId
+      ? await emailTemplatesRepo.findEmailTemplate(invitation.templateId, host.id)
+      : null
     await mailer.send([buildInvitationEmail({ invitation, event, host, timeZone, template })])
   } catch (err) {
     console.error(`Could not email invitation ${invitation.id}`, err)
