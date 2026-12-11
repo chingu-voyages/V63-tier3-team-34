@@ -40,6 +40,7 @@ import {
   updateRegistration,
 } from '@/lib/events'
 import {
+  attendOwnEvent,
   fetchEventInvitations,
   invitationLink,
   inviteGuests,
@@ -96,6 +97,28 @@ interface EventDetailsProps {
 //   attendees?: Attendee[]
 // }
 
+/** A guest's profile picture, or their initials when they have none or it does not load. */
+function GuestAvatar({ url, initials }: { url: string | null; initials: string }) {
+  const [failedUrl, setFailedUrl] = useState<string | null>(null)
+  if (url && url !== failedUrl) {
+    return (
+      <img
+        src={url}
+        alt=""
+        // Some providers refuse to serve a picture to a page that says where it is shown.
+        referrerPolicy="no-referrer"
+        onError={() => setFailedUrl(url)}
+        className="h-11 w-11 shrink-0 rounded-full object-cover"
+      />
+    )
+  }
+  return (
+    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-sm font-bold text-indigo-700">
+      {initials}
+    </div>
+  )
+}
+
 export default function EventDetails({
   event,
   onEdit,
@@ -138,6 +161,11 @@ export default function EventDetails({
 
   const eventId = String(event.id)
 
+  // The host's own place on the guest list, which they take with "You are attending".
+  const ownEmail = currentUser.email.toLowerCase()
+  const ownInvitation = invitations?.find((invitation) => invitation.email === ownEmail)
+  const attending = ownInvitation?.status === 'accepted'
+
   // The invitations in the shape the list below works with.
   const attendees = (invitations ?? []).map((invitation) => ({
     id: invitation.id,
@@ -149,6 +177,9 @@ export default function EventDetails({
     checkedInAt: checkIns[invitation.id] ?? null,
     token: invitation.token,
     hasAccount: invitation.userId !== null,
+    avatarUrl: invitation.avatarUrl ?? null,
+    // The host, who put themselves on the list.
+    isYou: invitation.email === ownEmail,
     // Only worth saying while the guest can still answer: an email to a guest who has answered
     // is not missed, and the made-up guests of the sample events were never emailed.
     emailMissing: invitation.status === 'pending' && invitation.emailSentAt === null,
@@ -218,6 +249,35 @@ export default function EventDetails({
         ? `An invitation was emailed to ${invited.email}.`
         : `${invited.email} is invited, but the email could not be sent. Send it again or copy their link below.`,
     )
+  }
+
+  // The host says they are going themselves, or takes that back
+  const handleToggleAttending = async () => {
+    if (busyGuest) return
+    setBusyGuest('host')
+    try {
+      if (attending && ownInvitation) {
+        await removeInvitation(eventId, ownInvitation.id)
+        setInvitations((current) => current?.filter((item) => item.id !== ownInvitation.id) ?? null)
+        setGuestNotice('You are off the guest list.')
+      } else {
+        const own = await attendOwnEvent(eventId)
+        setInvitations((current) =>
+          current?.some((item) => item.id === own.id)
+            ? current.map((item) => (item.id === own.id ? own : item))
+            : [...(current ?? []), own],
+        )
+        setGuestNotice('You are on the guest list as going.')
+      }
+      setGuestError('')
+    } catch (error) {
+      reportGuestError(
+        error,
+        'Could not change whether you are attending. Check your connection and try again.',
+      )
+    } finally {
+      setBusyGuest(null)
+    }
   }
 
   // Send a guest their invitation email again
@@ -877,6 +937,30 @@ export default function EventDetails({
                   {attendees.length} Total
                 </div>
 
+                {/* The host counts themselves in, or out again */}
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={attending}
+                  onClick={handleToggleAttending}
+                  disabled={invitations === null || busyGuest !== null}
+                  className="flex items-center gap-2.5 rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+                >
+                  You are attending
+                  <span
+                    aria-hidden="true"
+                    className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+                      attending ? 'bg-green-600' : 'bg-slate-300'
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-0.5 left-0.5 size-4 rounded-full bg-white shadow transition-transform ${
+                        attending ? 'translate-x-4' : ''
+                      }`}
+                    />
+                  </span>
+                </button>
+
                 <button
                   type="button"
                   onClick={() => setIsInviteModalOpen(true)}
@@ -1050,17 +1134,21 @@ export default function EventDetails({
                   >
                     {/* Attendee Information */}
                     <div className="flex min-w-0 items-center gap-3">
-                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-sm font-bold text-indigo-700">
-                        {/* A guest who was invited by email only has no name yet. */}
-                        {(
+                      <GuestAvatar
+                        url={attendee.avatarUrl}
+                        // A guest who was invited by email only has no name yet.
+                        initials={(
                           attendee.firstName.charAt(0) + attendee.lastName.charAt(0) ||
                           attendee.email.charAt(0)
                         ).toUpperCase()}
-                      </div>
+                      />
 
                       <div className="min-w-0">
                         <p className="truncate font-semibold text-slate-800">
                           {`${attendee.firstName} ${attendee.lastName}`.trim() || attendee.email}
+                          {attendee.isYou && (
+                            <span className="font-normal text-slate-500"> (you)</span>
+                          )}
                         </p>
                         <p className="truncate text-sm text-slate-500">
                           {attendee.email}

@@ -29,6 +29,7 @@ If you are an AI assistant reading this: treat it as the complete API. Do not us
 | `DELETE` | `/api/events/:id`                                | Delete an event (host only)        | `204`, no body               |
 | `POST`   | `/api/events/:id/invitations`                    | Invite guests (host only)          | `201` + invitations          |
 | `GET`    | `/api/events/:id/invitations`                    | List an event's guests (host only) | `200` + invitations          |
+| `PUT`    | `/api/events/:id/invitations/me`                 | The host attends their own event   | `200` + invitation           |
 | `DELETE` | `/api/events/:id/invitations/:invitationId`      | Uninvite a guest (host only)       | `204`, no body               |
 | `POST`   | `/api/events/:id/invitations/:invitationId/send` | Email a guest again (host only)    | `200` + invitation           |
 | `GET`    | `/api/invitations/:token`                        | A guest views their invitation     | `200` + invitation and event |
@@ -250,6 +251,7 @@ An invitation is one guest invited to one event. Guests are known by their email
 | `emailSentAt` | string or `null` | Set by the server: when the invitation email last went out. `null` when none was sent; see [`POST /api/events/:id/invitations`](#post-apieventsidinvitations) for why that happens |
 | `createdAt`   | string           | ISO 8601 date-time in UTC. Set by the server                                                                                                                                       |
 | `updatedAt`   | string           | ISO 8601 date-time in UTC                                                                                                                                                          |
+| `avatarUrl`   | string or `null` | **Host endpoints only**: the profile picture of the user in `userId`, `null` when there is no such user or they have no picture. The guest endpoints leave the field out           |
 
 ```ts
 export interface Invitation {
@@ -266,6 +268,7 @@ export interface Invitation {
   emailSentAt: string | null // null: no invitation email went out
   createdAt: string
   updatedAt: string
+  avatarUrl?: string | null // only from the host endpoints: the picture of the user in userId
 }
 
 export interface GuestInput {
@@ -698,6 +701,23 @@ Response `200`:
 
 Errors: `401` if nobody is logged in, `400` if `:id` is not a UUID, `404` if no event has that id, `403` if the logged-in user is not the host.
 
+### `PUT /api/events/:id/invitations/me`
+
+The host puts themselves on the guest list of their own event, as going. **Host only**, no body. This is how a host attends: inviting their own email is refused.
+
+- It creates an invitation with the host's email and name, `status` `"accepted"` and `userId` the host. No email is sent.
+- The host takes a spot like any guest, so it counts towards `maxGuests`. `rsvpEnabled` does not matter here.
+- Sending it again changes nothing. An invitation the host already has to the event becomes `"accepted"`.
+- To take the host off the list again, delete that invitation with [`DELETE /api/events/:id/invitations/:invitationId`](#delete-apieventsidinvitationsinvitationid).
+
+Response `200`:
+
+```json
+{ "invitation": { "...": "an invitation object" } }
+```
+
+Errors: `401` if nobody is logged in, `400` if `:id` is not a UUID, `404` if no event has that id, `403` if the logged-in user is not the host, `409` with `{ "error": "This event is full" }` if `maxGuests` guests have already accepted.
+
 ### `DELETE /api/events/:id/invitations/:invitationId`
 
 Uninvites a guest. **Host only.** The guest's link stops working.
@@ -874,6 +894,10 @@ export const sendInvitationEmail = (eventId: string, invitationId: string) =>
 
 export const getInvitations = async (eventId: string) =>
   (await api<{ invitations: Invitation[] }>(`/events/${eventId}/invitations`)).invitations
+
+// Host only: the host puts themselves on the guest list as going. removeInvitation undoes it.
+export const attendOwnEvent = (eventId: string) =>
+  api<{ invitation: Invitation }>(`/events/${eventId}/invitations/me`, { method: 'PUT' })
 
 export const removeInvitation = (eventId: string, invitationId: string) =>
   api<void>(`/events/${eventId}/invitations/${invitationId}`, { method: 'DELETE' })

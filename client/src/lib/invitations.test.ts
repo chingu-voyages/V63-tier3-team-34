@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, type ApiEvent } from './events'
 import {
   answerInvitation,
+  attendOwnEvent,
   fetchEventInvitations,
   fetchInvitation,
   invitationLink,
@@ -102,6 +103,23 @@ describe('removeInvitation', () => {
   it('rejects on any other error', async () => {
     stub(() => Response.json({ error: 'Internal server error' }, { status: 500 }))
     await expect(removeInvitation(eventId, invitation.id)).rejects.toThrow('Internal server error')
+  })
+})
+
+describe('attendOwnEvent', () => {
+  it('puts the host on the guest list and returns their invitation', async () => {
+    const own = { ...invitation, status: 'accepted' as const, avatarUrl: null }
+    const fetchMock = stub(() => Response.json({ invitation: own }))
+    expect(await attendOwnEvent(eventId)).toEqual(own)
+    expect(fetchMock.mock.calls[0]).toEqual([
+      `/api/events/${eventId}/invitations/me`,
+      { method: 'PUT' },
+    ])
+  })
+
+  it('rejects with the reason when the event is full', async () => {
+    stub(() => Response.json({ error: 'This event is full' }, { status: 409 }))
+    await expect(attendOwnEvent(eventId)).rejects.toThrow('This event is full')
   })
 })
 

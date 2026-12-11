@@ -18,6 +18,11 @@ export interface Invitation {
   userId: string | null
   /** When the invitation email last went out. `null` when none was sent. */
   emailSentAt: string | null
+  /**
+   * The profile picture of that user's account, `null` when there is none. Only in what the
+   * host gets (the guest list); the guest's own page does not have it.
+   */
+  avatarUrl?: string | null
   createdAt: string
   updatedAt: string
 }
@@ -87,6 +92,16 @@ export async function removeInvitation(eventId: string, invitationId: string): P
   })
   // Already gone is what was asked for.
   if (!response.ok && response.status !== 404) throw await toApiError(response)
+}
+
+/**
+ * Puts the signed-in host on the guest list of their own event, as going. Nothing is emailed.
+ * Rejects with an ApiError when the event is full. `removeInvitation` takes them off again.
+ */
+export async function attendOwnEvent(eventId: string): Promise<Invitation> {
+  const response = await fetch(`${invitationsUrl(eventId)}/me`, { method: 'PUT' })
+  if (!response.ok) throw await toApiError(response)
+  return ((await response.json()) as { invitation: Invitation }).invitation
 }
 
 /** Emails a guest their invitation again. Rejects with an ApiError when it cannot be sent. */

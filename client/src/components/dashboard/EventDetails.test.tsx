@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { User } from '@/lib/auth'
 import { ApiError } from '@/lib/events'
 import {
+  attendOwnEvent,
   fetchEventInvitations,
   inviteGuests,
   removeInvitation,
@@ -18,6 +19,7 @@ vi.mock('@/lib/events', async (importOriginal) => ({
 }))
 vi.mock('@/lib/invitations', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/invitations')>()),
+  attendOwnEvent: vi.fn(),
   fetchEventInvitations: vi.fn(),
   inviteGuests: vi.fn(),
   removeInvitation: vi.fn(),
@@ -113,6 +115,7 @@ const writeText = vi.fn(async (_text: string) => {})
 beforeEach(() => {
   vi.mocked(fetchEventInvitations).mockReset().mockResolvedValue([grace, alan, edsger])
   vi.mocked(inviteGuests).mockReset()
+  vi.mocked(attendOwnEvent).mockReset()
   vi.mocked(removeInvitation).mockReset().mockResolvedValue()
   vi.mocked(resendInvitationEmail).mockReset()
   writeText.mockClear()
@@ -244,6 +247,96 @@ describe('the guest list on the event page', () => {
       'That is your own email address. You are hosting this event, so you cannot invite yourself.',
     )
     expect(inviteGuests).not.toHaveBeenCalled()
+  })
+
+  it('shows the profile picture of a guest who has one, and their initials otherwise', async () => {
+    const picture = 'https://avatars.example.com/grace.png'
+    vi.mocked(fetchEventInvitations).mockResolvedValue([
+      { ...grace, avatarUrl: picture },
+      { ...edsger, avatarUrl: null },
+    ])
+    const { container } = renderDetails()
+    await screen.findByText('Grace Hopper')
+
+    const row = rowOf('grace@example.com')
+    expect(row.querySelector('img')!.getAttribute('src')).toBe(picture)
+    expect(within(row).queryByText('GH')).toBeNull()
+    expect(within(rowOf('edsger@example.com')).getByText('ED')).toBeTruthy()
+
+    // A picture that does not load makes way for the initials.
+    fireEvent.error(row.querySelector('img')!)
+    expect(within(rowOf('grace@example.com')).getByText('GH')).toBeTruthy()
+    expect(container.querySelector(`img[src="${picture}"]`)).toBeNull()
+  })
+
+  describe('the host attending their own event', () => {
+    const own: Invitation = {
+      ...grace,
+      id: 'c0a8012e-0000-4000-8000-000000000009',
+      email: ada.email,
+      firstName: 'Ada',
+      lastName: 'Lovelace',
+      phone: null,
+      emailSentAt: null,
+      avatarUrl: null,
+    }
+    const attendingSwitch = () => screen.getByRole('switch', { name: 'You are attending' })
+
+    it('puts the host on the guest list as going', async () => {
+      vi.mocked(attendOwnEvent).mockResolvedValue(own)
+      renderDetails()
+      // Not until the guest list is there: it says whether the host is on it.
+      expect(attendingSwitch()).toHaveProperty('disabled', true)
+      await screen.findByText('Grace Hopper')
+      expect(attendingSwitch().getAttribute('aria-checked')).toBe('false')
+
+      fireEvent.click(attendingSwitch())
+      expect((await screen.findByRole('status')).textContent).toBe(
+        'You are on the guest list as going.',
+      )
+      expect(attendOwnEvent).toHaveBeenCalledExactlyOnceWith(event.id)
+      expect(attendingSwitch().getAttribute('aria-checked')).toBe('true')
+      expect(rowOf(ada.email).textContent).toContain('Ada Lovelace (you)')
+      expect(screen.getByText('4 Total')).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Accepted (2)' })).toBeTruthy()
+    })
+
+    it('takes the host off the guest list again', async () => {
+      vi.mocked(fetchEventInvitations).mockResolvedValue([grace, own])
+      renderDetails()
+      await screen.findByText('Grace Hopper')
+      expect(attendingSwitch().getAttribute('aria-checked')).toBe('true')
+
+      fireEvent.click(attendingSwitch())
+      expect((await screen.findByRole('status')).textContent).toBe('You are off the guest list.')
+      expect(removeInvitation).toHaveBeenCalledExactlyOnceWith(event.id, own.id)
+      expect(attendOwnEvent).not.toHaveBeenCalled()
+      expect(attendingSwitch().getAttribute('aria-checked')).toBe('false')
+      expect(screen.getByText('1 Total')).toBeTruthy()
+    })
+
+    it('turns an invitation the host once sent themselves into going', async () => {
+      // From before hosts were kept from inviting their own address.
+      vi.mocked(fetchEventInvitations).mockResolvedValue([{ ...own, status: 'pending' }])
+      vi.mocked(attendOwnEvent).mockResolvedValue(own)
+      renderDetails()
+      await waitFor(() => expect(attendingSwitch()).toHaveProperty('disabled', false))
+      expect(attendingSwitch().getAttribute('aria-checked')).toBe('false')
+
+      fireEvent.click(attendingSwitch())
+      await waitFor(() => expect(attendingSwitch().getAttribute('aria-checked')).toBe('true'))
+      expect(screen.getByText('1 Total')).toBeTruthy()
+    })
+
+    it('says why when the event is full', async () => {
+      vi.mocked(attendOwnEvent).mockRejectedValue(new ApiError(409, ['This event is full']))
+      renderDetails()
+      await screen.findByText('Grace Hopper')
+      fireEvent.click(attendingSwitch())
+      expect((await screen.findByRole('alert')).textContent).toBe('This event is full')
+      expect(attendingSwitch().getAttribute('aria-checked')).toBe('false')
+      expect(screen.getByText('3 Total')).toBeTruthy()
+    })
   })
 
   it('sends the email again and takes the notice off the guest', async () => {

@@ -14,6 +14,8 @@ vi.mock('../db/invitations-repo.js', () => ({
   createInvitations: vi.fn(),
   findInvitationsByEventId: vi.fn(),
   findInvitationById: vi.fn(),
+  findGuestAvatarUrls: vi.fn(),
+  acceptAsGuest: vi.fn(),
   markInvitationsEmailed: vi.fn(),
   countInvitationsEmailedSince: vi.fn(),
   deleteInvitation: vi.fn(),
@@ -35,6 +37,8 @@ const {
   createInvitations,
   findInvitationsByEventId,
   findInvitationById,
+  findGuestAvatarUrls,
+  acceptAsGuest,
   markInvitationsEmailed,
   countInvitationsEmailedSince,
   deleteInvitation,
@@ -117,6 +121,9 @@ beforeEach(() => {
   vi.mocked(createInvitations).mockReset().mockResolvedValue([])
   vi.mocked(findInvitationsByEventId).mockReset()
   vi.mocked(findInvitationById).mockReset().mockResolvedValue(invitation)
+  // Nobody on the guest list has an account with a picture, unless a test says so.
+  vi.mocked(findGuestAvatarUrls).mockReset().mockResolvedValue(new Map())
+  vi.mocked(acceptAsGuest).mockReset()
   // The database as it would answer: the same guests, now with the time of their email.
   vi.mocked(markInvitationsEmailed)
     .mockReset()
@@ -165,6 +172,7 @@ describe('POST /api/events/:id/invitations', () => {
           emailSentAt: expect.any(String),
           createdAt: '2026-11-20T00:00:00.000Z',
           updatedAt: '2026-11-20T00:00:00.000Z',
+          avatarUrl: null,
         },
       ],
       alreadyInvited: [],
@@ -428,6 +436,21 @@ describe('GET /api/events/:id/invitations', () => {
     expect(findInvitationsByEventId).toHaveBeenCalledWith(event.id)
   })
 
+  it('has the profile picture of a guest whose email is that of a user', async () => {
+    const withAccount = { ...alan, userId: otherUserId }
+    const withoutPicture = { ...invitation, userId: host.id }
+    vi.mocked(findInvitationsByEventId).mockResolvedValue([withAccount, withoutPicture])
+    vi.mocked(findGuestAvatarUrls).mockResolvedValue(
+      new Map([[otherUserId, 'https://avatars.example.com/alan.png']]),
+    )
+    const res = await request(app).get(invitationsUrl).set('Cookie', sessionCookie)
+    expect(res.body.invitations.map((i: { avatarUrl: unknown }) => i.avatarUrl)).toEqual([
+      'https://avatars.example.com/alan.png',
+      null,
+    ])
+    expect(findGuestAvatarUrls).toHaveBeenCalledWith([withAccount, withoutPicture])
+  })
+
   it('returns an empty list when nobody is invited', async () => {
     vi.mocked(findInvitationsByEventId).mockResolvedValue([])
     const res = await request(app).get(invitationsUrl).set('Cookie', sessionCookie)
@@ -568,6 +591,94 @@ describe('POST /api/events/:id/invitations/:invitationId/send', () => {
     expect(res.status).toBe(400)
     expect(res.body.details).toEqual(['timeZone must be an IANA time zone, e.g. America/New_York'])
     expect(mailer.send).not.toHaveBeenCalled()
+  })
+})
+
+describe('PUT /api/events/:id/invitations/me', () => {
+  const url = `${invitationsUrl}/me`
+  const attend = () => request(app).put(url).set('Cookie', sessionCookie)
+  const own: Invitation = {
+    ...invitation,
+    id: 'c0a8012e-0000-4000-8000-000000000009',
+    email: host.email,
+    firstName: host.firstName,
+    lastName: host.lastName,
+    status: 'accepted',
+    respondedAt: new Date('2026-11-21T00:00:00Z'),
+    userId: host.id,
+  }
+  /** Runs the service's check against this state, as the repo does while the event is locked. */
+  const givenSpot = (state: {
+    maxGuests?: number | null
+    existing?: Invitation
+    otherAcceptedCount?: number
+  }) =>
+    vi.mocked(acceptAsGuest).mockImplementation(async (_eventId, _guest, check) => {
+      check({
+        event: { ...event, maxGuests: state.maxGuests ?? null },
+        invitation: state.existing,
+        otherAcceptedCount: state.otherAcceptedCount ?? 0,
+      })
+      return own
+    })
+
+  it('puts the host on the guest list of their own event as going, without an email', async () => {
+    givenSpot({})
+    vi.mocked(findGuestAvatarUrls).mockResolvedValue(
+      new Map([[host.id, 'https://avatars.example.com/ada.png']]),
+    )
+    const res = await attend()
+    expect(res.status).toBe(200)
+    expect(res.body.invitation).toMatchObject({
+      email: host.email,
+      status: 'accepted',
+      userId: host.id,
+      avatarUrl: 'https://avatars.example.com/ada.png',
+    })
+    expect(acceptAsGuest).toHaveBeenCalledWith(
+      event.id,
+      { email: host.email, firstName: 'Ada', lastName: 'Lovelace', userId: host.id },
+      expect.any(Function),
+    )
+    expect(mailer.send).not.toHaveBeenCalled()
+  })
+
+  it('works for an event that is not taking answers from guests', async () => {
+    vi.mocked(findEventById).mockResolvedValue({ ...event, rsvpEnabled: false })
+    givenSpot({})
+    expect((await attend()).status).toBe(200)
+  })
+
+  it('refuses when the event is full', async () => {
+    givenSpot({ maxGuests: 2, otherAcceptedCount: 2 })
+    const res = await attend()
+    expect(res.status).toBe(409)
+    expect(res.body).toEqual({ error: 'This event is full' })
+  })
+
+  it('keeps the spot of a host who is already going, even when the event is full', async () => {
+    givenSpot({ maxGuests: 2, otherAcceptedCount: 2, existing: own })
+    expect((await attend()).status).toBe(200)
+  })
+
+  it('rejects a request without a session', async () => {
+    const res = await request(app).put(url)
+    expect(res.status).toBe(401)
+    expect(acceptAsGuest).not.toHaveBeenCalled()
+  })
+
+  it('is for the host only', async () => {
+    vi.mocked(findEventById).mockResolvedValue({ ...event, hostId: otherUserId })
+    const res = await attend()
+    expect(res.status).toBe(403)
+    expect(acceptAsGuest).not.toHaveBeenCalled()
+  })
+
+  it('returns 404 when the event is deleted meanwhile', async () => {
+    vi.mocked(acceptAsGuest).mockResolvedValue(undefined)
+    const res = await attend()
+    expect(res.status).toBe(404)
+    expect(res.body).toEqual({ error: 'Event not found' })
   })
 })
 

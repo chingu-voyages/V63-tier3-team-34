@@ -31,6 +31,12 @@ eventInvitationsRouter.get('/', async (req, res) => {
   res.json({ invitations })
 })
 
+// The host puts themselves on the guest list as going. Removing that invitation undoes it.
+eventInvitationsRouter.put('/me', async (req, res) => {
+  const { id } = eventIdParamsSchema.parse(req.params)
+  res.json({ invitation: await invitationsService.attendOwnEvent(id, req.user!) })
+})
+
 eventInvitationsRouter.delete('/:invitationId', async (req, res) => {
   const { id, invitationId } = eventInvitationParamsSchema.parse(req.params)
   await invitationsService.removeInvitation(id, invitationId, req.user!.id)

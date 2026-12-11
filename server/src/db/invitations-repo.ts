@@ -1,4 +1,4 @@
-import { and, asc, count, eq, gte, inArray, ne } from 'drizzle-orm'
+import { and, asc, count, eq, gte, inArray, isNotNull, ne } from 'drizzle-orm'
 import { db } from './index.js'
 import {
   events,
@@ -69,6 +69,88 @@ export async function findInvitationsByEventId(eventId: string): Promise<Invitat
     .from(invitations)
     .where(eq(invitations.eventId, eventId))
     .orderBy(asc(invitations.createdAt), asc(invitations.email))
+}
+
+/**
+ * The profile pictures of the guests who have an account, by user id. A guest without an
+ * account, or whose account has no picture, is not in it.
+ */
+export async function findGuestAvatarUrls(guests: Invitation[]): Promise<Map<string, string>> {
+  const userIds = guests.flatMap((guest) => (guest.userId ? [guest.userId] : []))
+  if (userIds.length === 0) return new Map()
+  const rows = await db
+    .select({ id: users.id, avatarUrl: users.avatarUrl })
+    .from(users)
+    .where(and(inArray(users.id, userIds), isNotNull(users.avatarUrl)))
+  return new Map(rows.map((row) => [row.id, row.avatarUrl!]))
+}
+
+/** What `acceptAsGuest` shows its `check` callback. */
+export interface GuestSpotState {
+  event: Event
+  /** The invitation this guest already has to the event, if any. */
+  invitation: Invitation | undefined
+  /** How many of the event's other guests have accepted. */
+  otherAcceptedCount: number
+}
+
+/**
+ * Puts someone on the event's guest list as going, without an invitation to answer. An
+ * invitation they already have becomes accepted and keeps the name it has. `check` is given the
+ * current state first and throws to refuse; like a guest's answer, it runs while the event is
+ * locked, so the last free spot cannot be taken twice.
+ *
+ * Returns undefined when the event does not exist.
+ */
+export async function acceptAsGuest(
+  eventId: string,
+  guest: NewGuest & Pick<NewInvitation, 'userId'>,
+  check: (state: GuestSpotState) => void,
+): Promise<Invitation | undefined> {
+  return db.transaction(async (tx) => {
+    const [event] = await tx
+      .select()
+      .from(events)
+      .where(eq(events.id, eventId))
+      .for('no key update')
+    if (!event) return undefined
+
+    const [existing] = await tx
+      .select()
+      .from(invitations)
+      .where(and(eq(invitations.eventId, eventId), eq(invitations.email, guest.email)))
+      .limit(1)
+    const [others] = await tx
+      .select({ accepted: count() })
+      .from(invitations)
+      .where(
+        and(
+          eq(invitations.eventId, eventId),
+          eq(invitations.status, 'accepted'),
+          existing ? ne(invitations.id, existing.id) : undefined,
+        ),
+      )
+    check({ event, invitation: existing, otherAcceptedCount: others?.accepted ?? 0 })
+
+    const answer = { status: 'accepted' as const, respondedAt: new Date() }
+    if (existing) {
+      const [updated] = await tx
+        .update(invitations)
+        .set({
+          ...answer,
+          firstName: existing.firstName ?? guest.firstName,
+          lastName: existing.lastName ?? guest.lastName,
+        })
+        .where(eq(invitations.id, existing.id))
+        .returning()
+      return updated
+    }
+    const [created] = await tx
+      .insert(invitations)
+      .values({ ...guest, eventId, ...answer })
+      .returning()
+    return created
+  })
 }
 
 export async function findInvitationById(

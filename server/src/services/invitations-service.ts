@@ -23,6 +23,20 @@ export const SEND_AGAIN_AFTER_MS = 60 * 1000
 
 const invitationNotFound = (): HttpError => new HttpError(404, 'Invitation not found')
 
+/**
+ * An invitation as the host gets it: with the profile picture of the guest's account, when the
+ * invited email is that of a user who has one.
+ */
+export type GuestListInvitation = Invitation & { avatarUrl: string | null }
+
+async function withAvatars(invitations: Invitation[]): Promise<GuestListInvitation[]> {
+  const avatarUrls = await invitationsRepo.findGuestAvatarUrls(invitations)
+  return invitations.map((invitation) => ({
+    ...invitation,
+    avatarUrl: (invitation.userId && avatarUrls.get(invitation.userId)) || null,
+  }))
+}
+
 const emailsLeftToday = async (hostId: string): Promise<number> =>
   MAX_EMAILS_PER_HOST_PER_DAY -
   (await invitationsRepo.countInvitationsEmailedSince(hostId, new Date(Date.now() - DAY_MS)))
@@ -88,7 +102,7 @@ export async function inviteGuests(
   eventId: string,
   host: User,
   { guests, timeZone }: InviteGuestsInput,
-): Promise<{ invitations: Invitation[]; alreadyInvited: string[] }> {
+): Promise<{ invitations: GuestListInvitation[]; alreadyInvited: string[] }> {
   const event = await eventsService.getEventForHost(eventId, host.id)
   // Both are lower-cased. Nothing is invited when the host is on the list: the client leaves
   // them out, so this is a request that went wrong.
@@ -96,7 +110,7 @@ export async function inviteGuests(
     throw new HttpError(400, 'You cannot invite yourself to your own event')
   }
   const created = await invitationsRepo.createInvitations(eventId, guests)
-  const invitations = await emailNewInvitations(created, event, host, timeZone)
+  const invitations = await withAvatars(await emailNewInvitations(created, event, host, timeZone))
 
   const createdEmails = new Set(created.map((invitation) => invitation.email))
   const alreadyInvited = guests.map((guest) => guest.email).filter((e) => !createdEmails.has(e))
@@ -109,7 +123,7 @@ export async function sendInvitationEmail(
   invitationId: string,
   host: User,
   { timeZone }: SendInvitationInput,
-): Promise<Invitation> {
+): Promise<GuestListInvitation> {
   const event = await eventsService.getEventForHost(eventId, host.id)
   const invitation = await invitationsRepo.findInvitationById(eventId, invitationId)
   if (!invitation) throw invitationNotFound()
@@ -141,12 +155,43 @@ export async function sendInvitationEmail(
   const [emailed] = await invitationsRepo.markInvitationsEmailed([invitation.id], new Date())
   // Uninvited while the email was on its way.
   if (!emailed) throw invitationNotFound()
-  return emailed
+  return (await withAvatars([emailed]))[0]!
 }
 
-export async function listInvitations(eventId: string, userId: string): Promise<Invitation[]> {
+export async function listInvitations(
+  eventId: string,
+  userId: string,
+): Promise<GuestListInvitation[]> {
   await eventsService.getEventForHost(eventId, userId)
-  return invitationsRepo.findInvitationsByEventId(eventId)
+  return withAvatars(await invitationsRepo.findInvitationsByEventId(eventId))
+}
+
+/**
+ * The host puts themselves on the guest list of their own event, as going. Nothing is emailed
+ * and there is nothing to answer. They take a spot like any guest, so a full event refuses;
+ * whether the event takes answers (`rsvpEnabled`) does not matter, since that is for guests.
+ * Doing it twice changes nothing. Removing the invitation takes them off again.
+ */
+export async function attendOwnEvent(eventId: string, host: User): Promise<GuestListInvitation> {
+  await eventsService.getEventForHost(eventId, host.id)
+  const invitation = await invitationsRepo.acceptAsGuest(
+    eventId,
+    {
+      email: host.email,
+      firstName: host.firstName,
+      lastName: host.lastName || null,
+      userId: host.id,
+    },
+    ({ event, invitation: existing, otherAcceptedCount }) => {
+      const needsSpot = existing?.status !== 'accepted'
+      if (needsSpot && event.maxGuests !== null && otherAcceptedCount >= event.maxGuests) {
+        throw new HttpError(409, 'This event is full')
+      }
+    },
+  )
+  // Deleted while this was on its way.
+  if (!invitation) throw new HttpError(404, 'Event not found')
+  return (await withAvatars([invitation]))[0]!
 }
 
 export async function removeInvitation(
