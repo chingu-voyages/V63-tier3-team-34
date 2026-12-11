@@ -8,7 +8,7 @@ If you are an AI assistant reading this: treat it as the complete API. Do not us
 
 - **Base URL:** `/api`. From the React client, always use relative URLs such as `fetch('/api/events')`; the dev server and the production nginx both forward `/api` to this server. Called directly, the server is at `http://localhost:3000/api`.
 - **Format:** request and response bodies are JSON. Send `Content-Type: application/json` on every request that has a body. The one exception is [`POST /api/uploads`](#post-apiuploads), whose request body is an image file.
-- **Auth:** users log in with GitHub or Google. The server then sets an `HttpOnly` session cookie, which the browser sends back automatically on every `/api` request; client code never reads or stores a token. Creating an event needs a login, and only the host of an event (the user who created it) can change or delete it. Reading events works for anonymous visitors, and so does answering an invitation: a guest is identified by the secret token in their invitation link, not by a login. An invitation is attached to the account of the user with the invited email, and otherwise to the account a guest is logged in to while answering. See [Logging in](#logging-in).
+- **Auth:** users log in with GitHub or Google. The server then sets an `HttpOnly` session cookie, which the browser sends back automatically on every `/api` request; client code never reads or stores a token. Creating an event needs a login, and only the host of an event (the user who created it) can change or delete it. Reading events works for anonymous visitors, and so does answering an invitation: a guest is identified by the secret token in their invitation link, not by a login. An invitation is in the account of the user with the invited email, if there is one; who is logged in while answering makes no difference. See [Logging in](#logging-in).
 - **CORS:** only the client origin (`http://localhost:5173` in development) may call the server directly from a browser. Relative `/api` URLs avoid the issue.
 
 ## Endpoints at a glance
@@ -235,21 +235,21 @@ An invitation is one guest invited to one event. Guests are known by their email
 }
 ```
 
-| Field         | Type             | Notes                                                                                                                                                                                                           |
-| ------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`          | string (UUID)    | Set by the server. Used in the URL to uninvite the guest                                                                                                                                                        |
-| `eventId`     | string (UUID)    | The event the guest is invited to                                                                                                                                                                               |
-| `email`       | string           | Lower-cased. A guest can be invited to the same event only once                                                                                                                                                 |
-| `firstName`   | string or `null` | Optional; `null` when the host did not give a name                                                                                                                                                              |
-| `lastName`    | string or `null` | Optional; `null` when the host did not give a name                                                                                                                                                              |
-| `phone`       | string or `null` | Optional. Entered by the host when inviting or by the guest when answering, and stored as it was typed                                                                                                          |
-| `status`      | string           | `"pending"` until the guest answers, then `"accepted"` or `"declined"`                                                                                                                                          |
-| `token`       | string           | Set by the server. A secret that identifies this guest, meant for the guest's personal link. Treat it like a password for that one invitation                                                                   |
-| `respondedAt` | string or `null` | ISO 8601 date-time in UTC of the guest's answer. `null` while `pending`                                                                                                                                         |
-| `userId`      | string or `null` | Set by the server: the `id` of the user whose account the invitation is in. That is the user with the invited email, or else the user a guest was logged in as when they answered. `null` when there is neither |
-| `emailSentAt` | string or `null` | Set by the server: when the invitation email last went out. `null` when none was sent; see [`POST /api/events/:id/invitations`](#post-apieventsidinvitations) for why that happens                              |
-| `createdAt`   | string           | ISO 8601 date-time in UTC. Set by the server                                                                                                                                                                    |
-| `updatedAt`   | string           | ISO 8601 date-time in UTC                                                                                                                                                                                       |
+| Field         | Type             | Notes                                                                                                                                                                              |
+| ------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`          | string (UUID)    | Set by the server. Used in the URL to uninvite the guest                                                                                                                           |
+| `eventId`     | string (UUID)    | The event the guest is invited to                                                                                                                                                  |
+| `email`       | string           | Lower-cased. A guest can be invited to the same event only once                                                                                                                    |
+| `firstName`   | string or `null` | Optional; `null` when the host did not give a name                                                                                                                                 |
+| `lastName`    | string or `null` | Optional; `null` when the host did not give a name                                                                                                                                 |
+| `phone`       | string or `null` | Optional. Entered by the host when inviting or by the guest when answering, and stored as it was typed                                                                             |
+| `status`      | string           | `"pending"` until the guest answers, then `"accepted"` or `"declined"`                                                                                                             |
+| `token`       | string           | Set by the server. A secret that identifies this guest, meant for the guest's personal link. Treat it like a password for that one invitation                                      |
+| `respondedAt` | string or `null` | ISO 8601 date-time in UTC of the guest's answer. `null` while `pending`                                                                                                            |
+| `userId`      | string or `null` | Set by the server: the `id` of the user with the invited email, in whose account the invitation is. `null` while no user has that email                                            |
+| `emailSentAt` | string or `null` | Set by the server: when the invitation email last went out. `null` when none was sent; see [`POST /api/events/:id/invitations`](#post-apieventsidinvitations) for why that happens |
+| `createdAt`   | string           | ISO 8601 date-time in UTC. Set by the server                                                                                                                                       |
+| `updatedAt`   | string           | ISO 8601 date-time in UTC                                                                                                                                                          |
 
 ```ts
 export interface Invitation {
@@ -262,7 +262,7 @@ export interface Invitation {
   status: 'pending' | 'accepted' | 'declined'
   token: string
   respondedAt: string | null
-  userId: string | null // User.id of the account the invitation is in (see the table above)
+  userId: string | null // User.id of the user with the invited email, if there is one
   emailSentAt: string | null // null: no invitation email went out
   createdAt: string
   updatedAt: string
@@ -764,7 +764,7 @@ Rules:
 - If the event has `rsvpEnabled: false`, every answer is refused with `409`.
 - If the event has a `maxGuests` and that many guests have already accepted, accepting is refused with `409`. Declining always works, and a guest who has already accepted keeps their spot.
 - `email`, `eventId`, `token`, `userId` and `emailSentAt` cannot be changed; sending them has no effect.
-- **Answering while logged in:** an invitation whose email is that of a user already has that user as `userId` and keeps it. For any other invitation, when the request carries a session cookie, which the browser adds by itself, `userId` becomes that user, whatever their email is. The first account stays: a later answer from another account, or from nobody, changes the answer but not `userId`. A guest who answers first and logs in afterwards is attached by sending their answer again.
+- **Being logged in makes no difference:** whoever holds the link answers for the invited guest, and `userId` stays what it is. An invitation is only ever in the account of the user with the invited email (see "Matching by email" under inviting guests).
 
 Response `200`: the same shape as `GET /api/invitations/:token`, with the new `status` and `respondedAt`.
 

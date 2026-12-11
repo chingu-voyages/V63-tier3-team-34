@@ -1116,7 +1116,7 @@ export default function EventDetails({
                         </>
                       )}
 
-                      {/* The invited email is that of a user, or the guest answered signed in */}
+                      {/* The invited email is that of a user */}
                       {attendee.hasAccount && (
                         <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700">
                           <UserCheck size={14} />

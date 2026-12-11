@@ -14,10 +14,7 @@ export interface Invitation {
   /** The secret in the guest's personal link. Only the host and the guest ever see it. */
   token: string
   respondedAt: string | null
-  /**
-   * The account the invitation is in: the user with the invited email, or else the account a
-   * guest was signed in to when they answered. `null` when there is neither.
-   */
+  /** The user with the invited email, in whose account the invitation is. `null` when no user has it. */
   userId: string | null
   /** When the invitation email last went out. `null` when none was sent. */
   emailSentAt: string | null
@@ -117,9 +114,9 @@ export async function fetchInvitation(token: string): Promise<InvitationWithEven
 }
 
 /**
- * Accepts or declines for the guest who has this link. A guest who is signed in gets the
- * invitation attached to their account. Rejects with an ApiError whose message is for the guest
- * when the event is full or not taking responses.
+ * Accepts or declines for the guest who has this link; who is signed in makes no difference.
+ * Rejects with an ApiError whose message is for the guest when the event is full or not taking
+ * responses.
  */
 export async function answerInvitation(
   token: string,

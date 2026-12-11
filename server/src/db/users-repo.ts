@@ -23,7 +23,7 @@ export interface OAuthIdentity {
  * That is only safe because callers pass an email the provider has verified.
  *
  * For the same reason a new user gets the invitations that were sent to their email before they
- * had an account, unless a guest already took one into another account by answering it there.
+ * had an account.
  */
 export async function findOrCreateUserByOAuthIdentity(identity: OAuthIdentity): Promise<User> {
   const { provider, providerAccountId, profile } = identity

@@ -23,8 +23,9 @@ type Loaded = InvitationWithEvent | 'missing' | 'failed'
 
 /**
  * The page behind a guest's personal link (`/rsvp/<token>`), which the invitation email
- * carries. It needs no account: the token in the address is what identifies the guest. A guest
- * who does sign in gets the invitation attached to their account when they answer.
+ * carries. It needs no account: the token in the address is what identifies the guest, and
+ * whoever opens it answers for the invited email. The invitation is in the account of the user
+ * with that email, if there is one; signing in here with another account changes nothing.
  */
 export function RsvpPage() {
   const { token = '' } = useParams()
@@ -141,9 +142,12 @@ function Invitation({
   const id = useId()
   const { logout } = useAuth()
   const [{ invitation, event }, setCurrent] = useState(initial)
-  // What the host entered comes first; a signed-in guest's own name fills what is missing.
-  const [firstName, setFirstName] = useState(initial.invitation.firstName ?? user?.firstName ?? '')
-  const [lastName, setLastName] = useState(initial.invitation.lastName ?? user?.lastName ?? '')
+  // The invited guest's own account: the one with the invited email. Any other account that
+  // happens to be signed in has nothing to do with this invitation.
+  const own = user !== null && initial.invitation.userId === user.id ? user : null
+  // What the host entered comes first; the guest's own account fills what is missing.
+  const [firstName, setFirstName] = useState(initial.invitation.firstName ?? own?.firstName ?? '')
+  const [lastName, setLastName] = useState(initial.invitation.lastName ?? own?.lastName ?? '')
   const [phone, setPhone] = useState(initial.invitation.phone ?? '')
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
@@ -168,8 +172,6 @@ function Invitation({
     swapped.current = false
     ;(showForm ? firstField : answerHeading).current?.focus()
   }, [showForm])
-  const inThisAccount = user !== null && invitation.userId === user.id
-  const inAnotherAccount = invitation.userId !== null && !inThisAccount
 
   const send = async (status: InvitationAnswer['status']) => {
     if (sending) return
@@ -402,8 +404,6 @@ function Invitation({
               <dd className="font-medium break-all">{invitation.email}</dd>
             </dl>
 
-            {errorNote}
-
             {event.rsvpEnabled ? (
               <Button
                 type="button"
@@ -425,46 +425,36 @@ function Invitation({
         )}
 
         <div className="border-t border-border pt-5 text-sm">
-          {user ? (
+          {own ? (
+            <p className="text-muted-foreground">
+              Signed in as{' '}
+              <span className="font-medium text-foreground">
+                {`${own.firstName} ${own.lastName}`.trim()} ({own.email})
+              </span>
+              . This invitation is in your account.
+            </p>
+          ) : user ? (
             <div className="flex flex-col gap-3">
-              <p>
-                {answered ? 'Signed in as ' : 'Answering as '}
-                <span className="font-medium">
-                  {`${user.firstName} ${user.lastName}`.trim()} ({user.email})
-                </span>
-                .{' '}
-                {inThisAccount
-                  ? 'This invitation is kept in your account.'
-                  : inAnotherAccount
-                    ? 'This invitation is kept in another account.'
-                    : !answered && 'Your answer will be kept in this account.'}
+              <p className="text-muted-foreground">
+                This invitation is for{' '}
+                <span className="font-medium text-foreground">{invitation.email}</span>. You are
+                signed in as <span className="font-medium text-foreground">{user.email}</span>, so
+                it is not in your account. You can still answer for {invitation.email}.
               </p>
-
-              {/* Answered first and signed in afterwards: sending the same answer attaches it. */}
-              {answered && invitation.userId === null && event.rsvpEnabled && (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  disabled={sending}
-                  onClick={() => void send(invitation.status as InvitationAnswer['status'])}
-                >
-                  Add to my account
-                </Button>
-              )}
-
               <button
                 type="button"
                 onClick={() => void logout()}
                 className="self-start font-medium text-primary underline-offset-4 hover:underline focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-ring"
               >
-                Not you? Log out
+                Log out
               </button>
             </div>
           ) : (
             <div className="flex flex-col gap-3">
               <p className="text-muted-foreground">
-                <span className="font-medium text-foreground">Have an account?</span> Sign in to
-                keep this invitation in it. You can also answer without signing in.
+                <span className="font-medium text-foreground">Have an account, or want one?</span>{' '}
+                Sign in with <span className="font-medium text-foreground">{invitation.email}</span>{' '}
+                to keep this invitation in your account. You can also answer without signing in.
               </p>
               <div className="grid gap-3 sm:grid-cols-2">
                 <GitHubSignInButton returnTo={`/rsvp/${encodeURIComponent(token)}`} />

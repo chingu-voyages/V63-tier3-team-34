@@ -686,40 +686,25 @@ describe('PATCH /api/invitations/:token', () => {
     expect(cleared.body.invitation.phone).toBeNull()
   })
 
-  it('leaves the invitation without an account when the guest is not signed in', async () => {
-    givenState({})
-    const res = await request(app).patch(url).send({ status: 'accepted' })
-    expect(res.body.invitation.userId).toBeNull()
-  })
-
-  it('attaches the invitation to the account of a guest who is signed in', async () => {
+  it('keeps the invitation out of the account of a signed-in guest with another email', async () => {
     givenState({})
     const res = await request(app)
       .patch(url)
       .set('Cookie', sessionCookie)
       .send({ status: 'accepted' })
     expect(res.status).toBe(200)
-    expect(res.body.invitation.userId).toBe(host.id)
+    expect(res.body.invitation).toMatchObject({ status: 'accepted', userId: null })
+    // Nobody is looked up: the answer is the invited guest's, whoever sends it.
+    expect(findUserBySessionId).not.toHaveBeenCalled()
   })
 
-  it('keeps the account an invitation is already attached to', async () => {
+  it('keeps the account of the invited email when someone else answers', async () => {
     givenState({ invitation: { userId: otherUserId, status: 'accepted' } })
     const res = await request(app)
       .patch(url)
       .set('Cookie', sessionCookie)
       .send({ status: 'declined' })
     expect(res.body.invitation).toMatchObject({ userId: otherUserId, status: 'declined' })
-  })
-
-  it('answers as a guest when the session cookie is no longer valid', async () => {
-    givenState({})
-    vi.mocked(findUserBySessionId).mockResolvedValue(undefined)
-    const res = await request(app)
-      .patch(url)
-      .set('Cookie', sessionCookie)
-      .send({ status: 'accepted' })
-    expect(res.status).toBe(200)
-    expect(res.body.invitation.userId).toBeNull()
   })
 
   it('lets a guest change their answer', async () => {

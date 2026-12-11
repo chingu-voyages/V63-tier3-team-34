@@ -63,7 +63,7 @@ interface Server {
 
 /**
  * Stands in for the server: one invitation behind `token`, which a PATCH changes the way the
- * real server does, attaching the signed-in user included.
+ * real server does. Who is signed in makes no difference to it.
  */
 function stubServer({ user = null, invitation = pending, event = gala, refuse }: Server = {}) {
   // `unreachable`: how many of the next requests for the invitation do not get through.
@@ -92,7 +92,6 @@ function stubServer({ user = null, invitation = pending, event = gala, refuse }:
           lastName: answer.lastName || null,
           phone: answer.phone || null,
           respondedAt: '2026-11-26T07:08:57.482Z',
-          userId: state.invitation.userId ?? state.user?.id ?? null,
         }
       }
       return Response.json({ invitation: state.invitation, event })
@@ -137,7 +136,7 @@ describe('the page behind a guest link', () => {
     expect(screen.getByText('7:00 PM')).toBeTruthy()
     expect(screen.getByText('Grand Ballroom')).toBeTruthy()
     expect(screen.getByText('Dinner, awards and dancing.')).toBeTruthy()
-    expect(screen.getByText('grace@example.com')).toBeTruthy()
+    expect(screen.getByText(/^Invited as/).textContent).toBe('Invited as grace@example.com')
     expect(screen.getByRole('heading', { name: 'Will you be there?' })).toBeTruthy()
     expect(value('First name')).toBe('Grace')
     expect(value('Last name')).toBe('')
@@ -246,88 +245,72 @@ describe('the page behind a guest link', () => {
     stubServer()
     open()
     await screen.findByRole('heading', { level: 1, name: 'Annual Holiday Gala' })
-    expect(screen.getByText('Have an account?')).toBeTruthy()
+    // Only the account with the invited email gets the invitation, so the page names it.
+    expect(screen.getByText('Have an account, or want one?').parentElement!.textContent).toBe(
+      'Have an account, or want one? Sign in with grace@example.com to keep this invitation in your account. You can also answer without signing in.',
+    )
     expect(screen.getByRole('link', { name: 'Continue with GitHub' }).getAttribute('href')).toBe(
       `/api/auth/github?returnTo=${encodeURIComponent(`/rsvp/${token}`)}`,
     )
     expect(screen.getByRole('link', { name: 'Continue with Google' }).getAttribute('href')).toBe(
       `/api/auth/google?returnTo=${encodeURIComponent(`/rsvp/${token}`)}`,
     )
-    expect(screen.queryByRole('button', { name: 'Add to my account' })).toBeNull()
   })
 
-  it('says whose account the answer goes to, and keeps it there', async () => {
-    stubServer({ user: ada, invitation: { ...pending, firstName: null } })
+  /** An invitation to Ada's own email, which the server keeps in her account. */
+  const adas: Invitation = { ...pending, email: ada.email, firstName: null, userId: ada.id }
+
+  it('tells a guest who is signed in with the invited email that it is in their account', async () => {
+    stubServer({ user: ada, invitation: adas })
     open()
     await screen.findByRole('heading', { level: 1, name: 'Annual Holiday Gala' })
     // The host gave no name, so the form starts with the one of the account.
     expect(value('First name')).toBe('Ada')
     expect(value('Last name')).toBe('Lovelace')
-    expect(screen.getByText(/Your answer will be kept in this account\./).textContent).toContain(
-      'Answering as Ada Lovelace (ada@example.com).',
+    expect(screen.getByText(/This invitation is in your account\./).textContent).toBe(
+      'Signed in as Ada Lovelace (ada@example.com). This invitation is in your account.',
     )
     expect(screen.queryByRole('link', { name: 'Continue with GitHub' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Log out' })).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'Accept' }))
-    expect(await screen.findByText(/This invitation is kept in your account\./)).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Add to my account' })).toBeNull()
+    await screen.findByRole('heading', { name: 'You are going' })
+    expect(screen.getByText(/This invitation is in your account\./)).toBeTruthy()
   })
 
   it('keeps the name the host entered over the one of the account', async () => {
-    stubServer({ user: ada })
+    stubServer({ user: ada, invitation: { ...adas, firstName: 'Augusta' } })
     open()
     await screen.findByRole('heading', { level: 1, name: 'Annual Holiday Gala' })
-    expect(value('First name')).toBe('Grace')
+    expect(value('First name')).toBe('Augusta')
     expect(value('Last name')).toBe('Lovelace')
   })
 
-  it('adds an invitation that was answered before signing in to the account', async () => {
-    const { fetchMock } = stubServer({
-      user: ada,
-      invitation: { ...pending, status: 'declined', lastName: 'Hopper' },
-    })
-    open()
-    fireEvent.click(await screen.findByRole('button', { name: 'Add to my account' }))
-
-    expect(await screen.findByText(/This invitation is kept in your account\./)).toBeTruthy()
-    // The same answer again: only who gave it is new.
-    expect(answers(fetchMock)).toEqual([
-      { status: 'declined', firstName: 'Grace', lastName: 'Hopper', phone: '' },
-    ])
-    expect(screen.queryByRole('button', { name: 'Add to my account' })).toBeNull()
-  })
-
-  it('says why next to the answer when it cannot be added to the account', async () => {
-    const { state } = stubServer({ user: ada, invitation: { ...pending, status: 'accepted' } })
-    open()
-    const add = await screen.findByRole('button', { name: 'Add to my account' })
-    state.unreachable = 1
-    fireEvent.click(add)
-    expect((await screen.findByRole('alert')).textContent).toBe(
-      'Could not save your answer. Check your connection and try again.',
-    )
-    expect(screen.getByRole('heading', { name: 'You are going' })).toBeTruthy()
-  })
-
-  it('says so when the invitation is in the account of someone else', async () => {
-    stubServer({
-      user: ada,
-      invitation: {
-        ...pending,
-        status: 'accepted',
-        userId: '22222222-2222-4222-8222-222222222222',
-      },
-    })
-    open()
-    expect(await screen.findByText(/This invitation is kept in another account\./)).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Add to my account' })).toBeNull()
-  })
-
-  it('lets someone who is signed in as the wrong person log out first', async () => {
+  it('answers for the invited guest when someone else is signed in', async () => {
     const { fetchMock } = stubServer({ user: ada })
     open()
-    fireEvent.click(await screen.findByRole('button', { name: 'Not you? Log out' }))
-    expect(await screen.findByText('Have an account?')).toBeTruthy()
+    await screen.findByRole('heading', { level: 1, name: 'Annual Holiday Gala' })
+    expect(screen.getByText(/so it is not in your account/).textContent).toBe(
+      'This invitation is for grace@example.com. You are signed in as ada@example.com, so it is not in your account. You can still answer for grace@example.com.',
+    )
+    // Ada's name is not put on Grace's invitation.
+    expect(value('First name')).toBe('Grace')
+    expect(value('Last name')).toBe('')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Accept' }))
+    await screen.findByRole('heading', { name: 'You are going' })
+    expect(answers(fetchMock)).toEqual([
+      { status: 'accepted', firstName: 'Grace', lastName: '', phone: '' },
+    ])
+    expect(screen.getByText(/so it is not in your account/)).toBeTruthy()
+    expect(screen.queryByText(/This invitation is in your account\./)).toBeNull()
+  })
+
+  it('lets someone who is signed in with another account log out', async () => {
+    const { fetchMock } = stubServer({ user: ada })
+    open()
+    fireEvent.click(await screen.findByRole('button', { name: 'Log out' }))
+    expect(await screen.findByText('Have an account, or want one?')).toBeTruthy()
     expect(fetchMock).toHaveBeenCalledWith('/api/auth/logout', { method: 'POST' })
     // What was typed stays, and nothing was answered.
     expect(value('First name')).toBe('Grace')

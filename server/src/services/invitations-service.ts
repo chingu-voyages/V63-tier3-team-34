@@ -166,17 +166,12 @@ export async function getInvitationByToken(token: string): Promise<InvitationWit
 }
 
 /**
- * A guest accepts or declines. They can change their answer as often as they like.
- *
- * `userId` is the account of a guest who is signed in while answering. The invitation is then
- * attached to that account, unless it already belongs to one: the first account stays. An
- * invitation to the email of a user is in that user's account from the start, so this is for a
- * guest who has their account under another email.
+ * A guest accepts or declines. They can change their answer as often as they like. Being signed
+ * in makes no difference: the answer is that of the invited guest, whoever sends it.
  */
 export async function answerInvitation(
   token: string,
   { status, ...details }: AnswerInvitationInput,
-  userId?: string,
 ): Promise<InvitationWithEvent> {
   const answered = await invitationsRepo.answerInvitationByToken(
     token,
@@ -189,8 +184,7 @@ export async function answerInvitation(
       if (needsSpot && event.maxGuests !== null && otherAcceptedCount >= event.maxGuests) {
         throw new HttpError(409, 'This event is full')
       }
-      const attach = userId && !invitation.userId ? { userId } : {}
-      return { status, respondedAt: new Date(), ...details, ...attach }
+      return { status, respondedAt: new Date(), ...details }
     },
   )
   if (!answered) throw invitationNotFound()

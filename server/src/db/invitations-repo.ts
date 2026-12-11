@@ -18,7 +18,7 @@ export interface InvitationWithEvent {
 
 /** What a guest's answer may change. */
 export type InvitationAnswer = Pick<Invitation, 'status' | 'respondedAt'> &
-  Partial<Pick<Invitation, 'firstName' | 'lastName' | 'phone' | 'userId'>>
+  Partial<Pick<Invitation, 'firstName' | 'lastName' | 'phone'>>
 
 /** What `answerInvitationByToken` shows its `decide` callback. */
 export interface InvitationState extends InvitationWithEvent {
@@ -31,7 +31,8 @@ export interface InvitationState extends InvitationWithEvent {
  *
  * A guest whose email is that of a user gets the invitation in that account straight away
  * (`userId`). Both emails are lower-cased, and a user's is verified by their login provider.
- * Someone who creates their account later gets theirs then (users-repo.ts).
+ * Someone who creates their account later gets theirs then (users-repo.ts). Nothing else sets
+ * `userId`: an invitation is never in the account of a user with another email.
  */
 export async function createInvitations(
   eventId: string,
