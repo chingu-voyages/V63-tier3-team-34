@@ -8,53 +8,64 @@ If you are an AI assistant reading this: treat it as the complete API. Do not us
 
 - **Base URL:** `/api`. From the React client, always use relative URLs such as `fetch('/api/events')`; the dev server and the production nginx both forward `/api` to this server. Called directly, the server is at `http://localhost:3000/api`.
 - **Format:** request and response bodies are JSON. Send `Content-Type: application/json` on every request that has a body. The one exception is [`POST /api/uploads`](#post-apiuploads), whose request body is an image file.
-- **Auth:** users log in with GitHub or Google. The server then sets an `HttpOnly` session cookie, which the browser sends back automatically on every `/api` request; client code never reads or stores a token. Creating an event needs a login, and only the host of an event (the user who created it) can change or delete it. Reading events works for anonymous visitors, and so does answering an invitation: a guest is identified by the secret token in their invitation link, not by a login. An invitation is in the account of the user with the invited email, if there is one; who is logged in while answering makes no difference. See [Logging in](#logging-in).
+- **Auth:** users log in with GitHub or Google. The server then sets an `HttpOnly` session cookie, which the browser sends back automatically on every `/api` request; client code never reads or stores a token. Creating an event needs a login, and only the host of an event (the user who created it) can change or delete it. Reading one event (by its id or share code) works for anonymous visitors, the event lists need a login, and answering an invitation needs none: a guest is identified by the secret token in their invitation link, not by a login. An invitation is in the account of the user with the invited email, if there is one; who is logged in while answering makes no difference. See [Logging in](#logging-in).
 - **CORS:** only the client origin (`http://localhost:5173` in development) may call the server directly from a browser. Relative `/api` URLs avoid the issue.
 
 ## Endpoints at a glance
 
-| Method   | Path                                             | What it does                       | Success                      |
-| -------- | ------------------------------------------------ | ---------------------------------- | ---------------------------- |
-| `GET`    | `/api`                                           | Confirm the API is reachable       | `200`                        |
-| `GET`    | `/api/health`                                    | Check that the server is up        | `200`                        |
-| `GET`    | `/api/auth/github`                               | Start a GitHub login (a link)      | `302` redirect               |
-| `GET`    | `/api/auth/google`                               | Start a Google login (a link)      | `302` redirect               |
-| `GET`    | `/api/auth/me`                                   | Get the logged-in user, if any     | `200` + user                 |
-| `POST`   | `/api/auth/logout`                               | Log out                            | `204`, no body               |
-| `POST`   | `/api/events`                                    | Create an event (login needed)     | `201` + event                |
-| `GET`    | `/api/events`                                    | List the logged-in user's events   | `200` + a page of events     |
-| `GET`    | `/api/events/:id`                                | Get one event by its id            | `200` + event                |
-| `GET`    | `/api/events/share/:shareToken`                  | Get one event by its share code    | `200` + event                |
-| `PATCH`  | `/api/events/:id`                                | Change an event (host only)        | `200` + event                |
-| `DELETE` | `/api/events/:id`                                | Delete an event (host only)        | `204`, no body               |
-| `POST`   | `/api/events/:id/invitations`                    | Invite guests (host only)          | `201` + invitations          |
-| `GET`    | `/api/events/:id/invitations`                    | List an event's guests (host only) | `200` + invitations          |
-| `PUT`    | `/api/events/:id/invitations/me`                 | The host attends their own event   | `200` + invitation           |
-| `DELETE` | `/api/events/:id/invitations/:invitationId`      | Uninvite a guest (host only)       | `204`, no body               |
-| `POST`   | `/api/events/:id/invitations/:invitationId/send` | Email a guest again (host only)    | `200` + invitation           |
-| `GET`    | `/api/invitations/:token`                        | A guest views their invitation     | `200` + invitation and event |
-| `PATCH`  | `/api/invitations/:token`                        | A guest accepts or declines        | `200` + invitation and event |
-| `POST`   | `/api/uploads`                                   | Upload an image (login needed)     | `201` + the image's URL      |
-| `GET`    | `/api/email-templates`                           | List the host's email templates    | `200` + templates            |
-| `POST`   | `/api/email-templates`                           | Create an email template           | `201` + template             |
-| `PATCH`  | `/api/email-templates/:templateId`               | Change an email template           | `200` + template             |
-| `DELETE` | `/api/email-templates/:templateId`               | Delete an email template           | `204`, no body               |
-| `POST`   | `/api/email-templates/preview`                   | See an email before saving it      | `200` + the email            |
-| `POST`   | `/api/email-templates/draft`                     | Have AI write a template's message | `200` + the message          |
+| Method   | Path                                             | What it does                              | Success                        |
+| -------- | ------------------------------------------------ | ----------------------------------------- | ------------------------------ |
+| `GET`    | `/api`                                           | Confirm the API is reachable              | `200`                          |
+| `GET`    | `/api/health`                                    | Check that the server is up               | `200`                          |
+| `GET`    | `/api/auth/github`                               | Start a GitHub login (a link)             | `302` redirect                 |
+| `GET`    | `/api/auth/google`                               | Start a Google login (a link)             | `302` redirect                 |
+| `GET`    | `/api/auth/me`                                   | Get the logged-in user, if any            | `200` + user                   |
+| `POST`   | `/api/auth/logout`                               | Log out                                   | `204`, no body                 |
+| `POST`   | `/api/events`                                    | Create an event (login needed)            | `201` + event                  |
+| `GET`    | `/api/events`                                    | List the logged-in user's events          | `200` + a page of events       |
+| `GET`    | `/api/events/all`                                | List public events and the user's own     | `200` + a page of events       |
+| `GET`    | `/api/events/attending`                          | List the events the user is going to      | `200` + a page of events       |
+| `GET`    | `/api/events/:id`                                | Get one event by its id                   | `200` + event                  |
+| `GET`    | `/api/events/share/:shareToken`                  | Get one event by its share code           | `200` + event                  |
+| `PATCH`  | `/api/events/:id`                                | Change an event (host only)               | `200` + event                  |
+| `DELETE` | `/api/events/:id`                                | Delete an event (host only)               | `204`, no body                 |
+| `POST`   | `/api/events/:id/registrations`                  | Ask to attend a public event              | `201` + registration           |
+| `GET`    | `/api/events/:id/registrations/me`               | The user's own registration               | `200` + registration or `null` |
+| `GET`    | `/api/events/:id/registrations`                  | List an event's registrations (host only) | `200` + registrations          |
+| `PATCH`  | `/api/events/:id/registrations/:registrationId`  | Accept or decline one (host only)         | `200` + registration           |
+| `POST`   | `/api/events/:id/invitations`                    | Invite guests (host only)                 | `201` + invitations            |
+| `GET`    | `/api/events/:id/invitations`                    | List an event's guests (host only)        | `200` + invitations            |
+| `PUT`    | `/api/events/:id/invitations/me`                 | The host attends their own event          | `200` + invitation             |
+| `GET`    | `/api/events/:id/invitations/me`                 | The user's own invitation                 | `200` + invitation or `null`   |
+| `PATCH`  | `/api/events/:id/invitations/:invitationId`      | Check a guest in or out (host only)       | `200` + invitation             |
+| `DELETE` | `/api/events/:id/invitations/:invitationId`      | Uninvite a guest (host only)              | `204`, no body                 |
+| `POST`   | `/api/events/:id/invitations/:invitationId/send` | Email a guest again (host only)           | `200` + invitation             |
+| `GET`    | `/api/invitations/:token`                        | A guest views their invitation            | `200` + invitation and event   |
+| `PATCH`  | `/api/invitations/:token`                        | A guest accepts or declines               | `200` + invitation and event   |
+| `POST`   | `/api/uploads`                                   | Upload an image (login needed)            | `201` + the image's URL        |
+| `GET`    | `/api/email-templates`                           | List the host's email templates           | `200` + templates              |
+| `POST`   | `/api/email-templates`                           | Create an email template                  | `201` + template               |
+| `PATCH`  | `/api/email-templates/:templateId`               | Change an email template                  | `200` + template               |
+| `DELETE` | `/api/email-templates/:templateId`               | Delete an email template                  | `204`, no body                 |
+| `POST`   | `/api/email-templates/preview`                   | See an email before saving it             | `200` + the email              |
+| `POST`   | `/api/email-templates/draft`                     | Have AI write a template's message        | `200` + the message            |
 
 Things that do **not** exist:
 
 - No email/password login, no sign-up form and no "forgot password". An account is created the first time someone logs in with GitHub or Google.
 - No login provider other than GitHub and Google.
 - No endpoint to edit or delete a user, and none to list or search users.
-- No endpoint lists everyone's events, other users' events or public events. `GET /api/events` returns only the events the logged-in user hosts.
-- No endpoint lists the events a logged-in user is invited to.
-- No `PUT`. Updates use `PATCH`.
-- No paging, search or filtering anywhere except `GET /api/events`, and no choice of sort order there: see [`GET /api/events`](#get-apievents) for the order.
+- No endpoint lists other hosts' private events. `GET /api/events` returns the events the logged-in user hosts, [`GET /api/events/all`](#get-apieventsall) adds every host's public events, and [`GET /api/events/attending`](#get-apieventsattending) returns the events the user is going to.
+- No endpoint lists the invitations a user has not accepted: a pending or declined invitation is only reached through its event ([`GET /api/events/:id/invitations/me`](#get-apieventsidinvitationsme)) or the guest's link.
+- No `PUT` other than [`PUT /api/events/:id/invitations/me`](#put-apieventsidinvitationsme). Updates use `PATCH`.
+- No paging, search or filtering anywhere except the three event lists, and no choice of sort order there: see [`GET /api/events`](#get-apievents) for the order.
 - No image file inside an event. An image is uploaded on its own with `POST /api/uploads`, and the event stores the URL that returns (`imageUrl`). There is no endpoint to list or delete uploaded images: the server deletes one when its event stops using it.
 - No `guestEmails` on an event. Guests are invited through the invitations endpoints; a `guestEmails` field sent when creating or changing an event is ignored.
 - No email other than the invitation itself: no reminders, and the host is not emailed when a guest answers.
-- No RSVP for people who were not invited: nobody can add themselves to an event, also not to a public one. `isPublic` is only stored and returned.
+- Nobody can add themselves to an event. For a public event a logged-in user can ask to attend (a [registration](#the-registration-object)), and the host accepts or declines; a private event is by invitation only.
+- No way to reopen a registration the host has reviewed, and none to withdraw one.
+- Guests cannot check themselves in: the host checks a guest in with [`PATCH /api/events/:id/invitations/:invitationId`](#patch-apieventsidinvitationsinvitationid).
+- Nothing changes on the guest list of an event that has ended, except by the host: no new invitations, no invitation emails, no answers and no registrations. See [Events that have ended](#events-that-have-ended).
 
 ## Logging in
 
@@ -147,8 +158,8 @@ Every endpoint that returns an event returns this shape:
 | `imageUrl`       | string or `null` | URL of the event's picture: the one `POST /api/uploads` returned for an uploaded file, or a link to an image hosted somewhere else            |
 | `maxGuests`      | number or `null` | Whole number, 1 or more: how many guests can accept. `null` means no limit                                                                    |
 | `admissionPrice` | number or `null` | 0 or more, at most 2 decimal places. No currency is stored. `null` means not set                                                              |
-| `isPublic`       | boolean          | `false` unless set                                                                                                                            |
-| `rsvpEnabled`    | boolean          | `true` unless set. When `false`, guests cannot accept or decline                                                                              |
+| `isPublic`       | boolean          | `false` unless set. A public event is in [`GET /api/events/all`](#get-apieventsall) for every user and can take registrations                 |
+| `rsvpEnabled`    | boolean          | `true` unless set. When `false`, guests cannot accept or decline and nobody can register                                                      |
 | `isSample`       | boolean          | Set by the server. `true` for the [sample events](#sample-data) a user is given, `false` for every event a user creates                       |
 | `createdAt`      | string           | ISO 8601 date-time in UTC. Set by the server                                                                                                  |
 | `updatedAt`      | string           | ISO 8601 date-time in UTC. Changes on every successful update                                                                                 |
@@ -237,29 +248,31 @@ An invitation is one guest invited to one event. Guests are known by their email
   "respondedAt": null,
   "userId": null,
   "emailSentAt": "2026-11-25T07:08:58.120Z",
+  "checkedInAt": null,
   "templateId": null,
   "createdAt": "2026-11-25T07:08:57.482Z",
   "updatedAt": "2026-11-25T07:08:58.120Z"
 }
 ```
 
-| Field         | Type             | Notes                                                                                                                                                                              |
-| ------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`          | string (UUID)    | Set by the server. Used in the URL to uninvite the guest                                                                                                                           |
-| `eventId`     | string (UUID)    | The event the guest is invited to                                                                                                                                                  |
-| `email`       | string           | Lower-cased. A guest can be invited to the same event only once                                                                                                                    |
-| `firstName`   | string or `null` | Optional; `null` when the host did not give a name                                                                                                                                 |
-| `lastName`    | string or `null` | Optional; `null` when the host did not give a name                                                                                                                                 |
-| `phone`       | string or `null` | Optional. Entered by the host when inviting or by the guest when answering, and stored as it was typed                                                                             |
-| `status`      | string           | `"pending"` until the guest answers, then `"accepted"` or `"declined"`                                                                                                             |
-| `token`       | string           | Set by the server. A secret that identifies this guest, meant for the guest's personal link. Treat it like a password for that one invitation                                      |
-| `respondedAt` | string or `null` | ISO 8601 date-time in UTC of the guest's answer. `null` while `pending`                                                                                                            |
-| `userId`      | string or `null` | Set by the server: the `id` of the user with the invited email, in whose account the invitation is. `null` while no user has that email                                            |
-| `emailSentAt` | string or `null` | Set by the server: when the invitation email last went out. `null` when none was sent; see [`POST /api/events/:id/invitations`](#post-apieventsidinvitations) for why that happens |
-| `templateId`  | string or `null` | Set by the server: the `id` of the host's [email template](#get-apiemail-templates) the guest is emailed with. `null` for the built-in email, also once the template was deleted   |
-| `createdAt`   | string           | ISO 8601 date-time in UTC. Set by the server                                                                                                                                       |
-| `updatedAt`   | string           | ISO 8601 date-time in UTC                                                                                                                                                          |
-| `avatarUrl`   | string or `null` | **Host endpoints only**: the profile picture of the user in `userId`, `null` when there is no such user or they have no picture. The guest endpoints leave the field out           |
+| Field         | Type             | Notes                                                                                                                                                                                                                                                                                                                                                       |
+| ------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`          | string (UUID)    | Set by the server. Used in the URL to uninvite the guest                                                                                                                                                                                                                                                                                                    |
+| `eventId`     | string (UUID)    | The event the guest is invited to                                                                                                                                                                                                                                                                                                                           |
+| `email`       | string           | Lower-cased. A guest can be invited to the same event only once                                                                                                                                                                                                                                                                                             |
+| `firstName`   | string or `null` | Optional; `null` when the host did not give a name                                                                                                                                                                                                                                                                                                          |
+| `lastName`    | string or `null` | Optional; `null` when the host did not give a name                                                                                                                                                                                                                                                                                                          |
+| `phone`       | string or `null` | Optional. Entered by the host when inviting or by the guest when answering, and stored as it was typed                                                                                                                                                                                                                                                      |
+| `status`      | string           | `"pending"` until the guest answers, then `"accepted"` or `"declined"`                                                                                                                                                                                                                                                                                      |
+| `token`       | string           | Set by the server. A secret that identifies this guest, meant for the guest's personal link. Treat it like a password for that one invitation                                                                                                                                                                                                               |
+| `respondedAt` | string or `null` | ISO 8601 date-time in UTC of the guest's answer. `null` while `pending`                                                                                                                                                                                                                                                                                     |
+| `userId`      | string or `null` | Set by the server: the `id` of the user with the invited email, in whose account the invitation is. `null` while no user has that email                                                                                                                                                                                                                     |
+| `emailSentAt` | string or `null` | Set by the server: when the invitation email last went out. `null` when none was sent; see [`POST /api/events/:id/invitations`](#post-apieventsidinvitations) for why that happens                                                                                                                                                                          |
+| `checkedInAt` | string or `null` | ISO 8601 date-time in UTC of when the host checked the guest in at the event; `null` when they are not checked in. Only a guest with `status` `"accepted"` can be checked in, and it goes back to `null` when their answer changes to `"declined"`. Set with [`PATCH /api/events/:id/invitations/:invitationId`](#patch-apieventsidinvitationsinvitationid) |
+| `templateId`  | string or `null` | Set by the server: the `id` of the host's [email template](#get-apiemail-templates) the guest is emailed with. `null` for the built-in email, also once the template was deleted                                                                                                                                                                            |
+| `createdAt`   | string           | ISO 8601 date-time in UTC. Set by the server                                                                                                                                                                                                                                                                                                                |
+| `updatedAt`   | string           | ISO 8601 date-time in UTC                                                                                                                                                                                                                                                                                                                                   |
+| `avatarUrl`   | string or `null` | **Host endpoints only**: the profile picture of the user in `userId`, `null` when there is no such user or they have no picture. The guest endpoints leave the field out                                                                                                                                                                                    |
 
 ```ts
 export interface Invitation {
@@ -274,6 +287,8 @@ export interface Invitation {
   respondedAt: string | null
   userId: string | null // User.id of the user with the invited email, if there is one
   emailSentAt: string | null // null: no invitation email went out
+  checkedInAt: string | null // when the host checked the guest in; null: not checked in
+  templateId: string | null // the host's email template the guest is emailed with
   createdAt: string
   updatedAt: string
   avatarUrl?: string | null // only from the host endpoints: the picture of the user in userId
@@ -302,6 +317,71 @@ export interface InvitationWithEvent {
 }
 ```
 
+## The registration object
+
+A registration is a logged-in user asking to attend a **public** event they were not invited to. The host accepts or declines it. Accepting puts the user on the guest list: they get an invitation with `status` `"accepted"` (or the one they already have becomes accepted), and from then on they are a guest like any other.
+
+```json
+{
+  "id": "3f2c9a10-5d7e-4b61-8a0c-9e1d2b3c4d5e",
+  "eventId": "ba34b75b-bd29-4ed8-944a-31ec5d690cd8",
+  "userId": "22222222-2222-4222-8222-222222222222",
+  "referralSource": "Social Media",
+  "referralOther": null,
+  "status": "open",
+  "createdAt": "2026-11-25T07:08:57.482Z",
+  "updatedAt": "2026-11-25T07:08:57.482Z"
+}
+```
+
+| Field                            | Type             | Notes                                                                                                                                   |
+| -------------------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                             | string (UUID)    | Set by the server. Used in the URL to accept or decline                                                                                 |
+| `eventId`                        | string (UUID)    | The event the user wants to attend                                                                                                      |
+| `userId`                         | string (UUID)    | The user who asked. A user can register for an event only once                                                                          |
+| `referralSource`                 | string           | How the user heard about the event: `"Email"`, `"Social Media"`, `"Referral"`, `"Other"` or `"Unknown"`                                 |
+| `referralOther`                  | string or `null` | The user's own words when `referralSource` is `"Other"`, otherwise `null`                                                               |
+| `status`                         | string           | `"open"` until the host reviews it, then `"accepted"` or `"declined"`. A reviewed registration cannot change                            |
+| `createdAt`                      | string           | ISO 8601 date-time in UTC. Set by the server                                                                                            |
+| `updatedAt`                      | string           | ISO 8601 date-time in UTC. Not in the host's list                                                                                       |
+| `firstName`, `lastName`, `email` | string           | **Host's list only** ([`GET /api/events/:id/registrations`](#get-apieventsidregistrations)): the name and email of the user in `userId` |
+
+```ts
+export type RegistrationStatus = 'open' | 'accepted' | 'declined'
+export type ReferralSource = 'Email' | 'Social Media' | 'Referral' | 'Other' | 'Unknown'
+
+export interface Registration {
+  id: string
+  eventId: string
+  userId: string
+  referralSource: ReferralSource
+  referralOther: string | null
+  status: RegistrationStatus
+  createdAt: string
+  updatedAt: string
+}
+
+// What the host's list returns: no updatedAt, and who the user is.
+export interface RegistrationWithUser extends Omit<Registration, 'updatedAt'> {
+  firstName: string
+  lastName: string
+  email: string
+}
+```
+
+Registrations are deleted together with their event.
+
+## Events that have ended
+
+An event has ended when its `endsAt` has passed, or 24 hours after `startsAt` when it has no `endsAt` (the `past` status of [`GET /api/events`](#get-apievents)). From then on these are refused with `409` and `{ "error": "This event has already ended" }`:
+
+- inviting guests (`POST /api/events/:id/invitations`);
+- emailing a guest again (`POST /api/events/:id/invitations/:invitationId/send`);
+- every answer to an invitation (`PATCH /api/invitations/:token`): a first answer from a guest who is still pending, and a change of mind in either direction;
+- registering (`POST /api/events/:id/registrations`).
+
+Everything else still works: reading the event and its guest list, changing or deleting the event, uninviting a guest, checking guests in or out, the host attending, and reviewing registrations that are still open.
+
 ## Sample data
 
 In development the server gives every user who hosts no events a set of 20 sample events, so the dashboard has something to show. It does this when the server starts and when a user logs in, so a new login already has them.
@@ -321,6 +401,7 @@ These apply to both `POST` and `PATCH` on events.
 
 - **Dates** (`startsAt`, `endsAt`) must be ISO 8601 date-times that include seconds and a timezone: `2026-12-01T18:00:00Z` or `2026-12-01T13:00:00-05:00`. In JavaScript, `new Date(value).toISOString()` always produces a valid value. These are rejected: `2026-12-01` (no time), `2026-12-01T18:00:00` (no timezone), `2026-12-01T18:00Z` (no seconds), and numbers.
 - **`endsAt` cannot be earlier than `startsAt`.**
+- **`startsAt` cannot be in the past.** A new event has to start in the future. On `PATCH` the rule applies only when `startsAt` is sent with a value other than the stored one, so an event that has already started can still be changed: leave `startsAt` out or send it unchanged.
 - **Text** (`title`, `description`, `location`, `eventType`) is trimmed of leading and trailing spaces.
 - **`title`** cannot be empty or only spaces.
 - **`eventType`** is free text of at most 50 characters. The server does not check it against a list.
@@ -336,26 +417,35 @@ These apply to both `POST` and `PATCH` on events.
 
 Every error response is JSON with an `error` string. Validation errors also have a `details` array with one message per problem.
 
-| Status | When                                                                               | Body                                                                                              |
-| ------ | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `400`  | The body or the id in the URL is invalid                                           | `{ "error": "Validation failed", "details": ["...", "..."] }`                                     |
-| `400`  | The body is not valid JSON                                                         | `{ "error": "<message from the JSON parser>" }`                                                   |
-| `401`  | The endpoint needs a login and there is no valid session                           | `{ "error": "Authentication required" }`                                                          |
-| `403`  | The user is logged in but is not the host of the event                             | `{ "error": "Only the host of this event can do that" }`                                          |
-| `404`  | No event has that id or share token                                                | `{ "error": "Event not found" }`                                                                  |
-| `404`  | The event has no invitation with that id                                           | `{ "error": "Invitation not found" }`                                                             |
-| `404`  | No invitation has that token (also after the guest was uninvited)                  | `{ "error": "Invitation not found" }`                                                             |
-| `409`  | A guest answers but the event has `rsvpEnabled: false`                             | `{ "error": "This event is not taking responses" }`                                               |
-| `409`  | The host emails a guest again who has already answered                             | `{ "error": "This guest has already answered" }`                                                  |
-| `429`  | The host emails a guest again within a minute of the last email                    | `{ "error": "This guest was emailed a moment ago. Try again in a minute" }`                       |
-| `429`  | The host emails a guest again after emailing 100 guests in 24 hours                | `{ "error": "You have reached the limit of 100 invitation emails in 24 hours. Try again later" }` |
-| `502`  | The host emails a guest again and the mail provider refuses or cannot be reached   | `{ "error": "The email could not be sent. Try again later" }`                                     |
-| `503`  | The host emails a guest again on a server without `RESEND_API_KEY` and `MAIL_FROM` | `{ "error": "This server is not set up to send emails" }`                                         |
-| `413`  | An uploaded image is larger than 5 MB                                              | `{ "error": "The image must be 5 MB or smaller" }`                                                |
-| `415`  | An upload is not a JPEG, PNG, WebP or AVIF image                                   | `{ "error": "The image must be a JPEG, PNG, WebP or AVIF file" }`                                 |
-| `409`  | A guest accepts but `maxGuests` guests have already accepted                       | `{ "error": "This event is full" }`                                                               |
-| `404`  | The URL or method is not an endpoint                                               | `{ "error": "Route not found: GET /api/whatever" }`                                               |
-| `500`  | Something broke on the server                                                      | `{ "error": "Internal server error" }`                                                            |
+| Status | When                                                                                                                             | Body                                                                                              |
+| ------ | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `400`  | The body or the id in the URL is invalid                                                                                         | `{ "error": "Validation failed", "details": ["...", "..."] }`                                     |
+| `400`  | The body is not valid JSON                                                                                                       | `{ "error": "<message from the JSON parser>" }`                                                   |
+| `401`  | The endpoint needs a login and there is no valid session                                                                         | `{ "error": "Authentication required" }`                                                          |
+| `403`  | The user is logged in but is not the host of the event                                                                           | `{ "error": "Only the host of this event can do that" }`                                          |
+| `404`  | No event has that id or share token                                                                                              | `{ "error": "Event not found" }`                                                                  |
+| `404`  | The event has no invitation with that id                                                                                         | `{ "error": "Invitation not found" }`                                                             |
+| `404`  | No invitation has that token (also after the guest was uninvited)                                                                | `{ "error": "Invitation not found" }`                                                             |
+| `404`  | The event has no registration with that id                                                                                       | `{ "error": "Registration not found" }`                                                           |
+| `409`  | Inviting, emailing a guest again, answering an invitation or registering, for an [event that has ended](#events-that-have-ended) | `{ "error": "This event has already ended" }`                                                     |
+| `409`  | The host checks in a guest who has not accepted                                                                                  | `{ "error": "Only a guest who accepted can be checked in" }`                                      |
+| `400`  | A user registers but the event has `rsvpEnabled: false`                                                                          | `{ "error": "Registration is not enabled for this event" }`                                       |
+| `400`  | The host registers for their own event                                                                                           | `{ "error": "You cannot register for your own event" }`                                           |
+| `403`  | A user registers for an event that is not public                                                                                 | `{ "error": "Only public events take registrations" }`                                            |
+| `409`  | A user registers who is on the guest list already, whatever their answer                                                         | `{ "error": "You are already invited to this event" }`                                            |
+| `409`  | A user registers for the same event twice                                                                                        | `{ "error": "You have already registered for this event" }`                                       |
+| `409`  | The host reviews a registration that is not `open` any more                                                                      | `{ "error": "This registration has already been reviewed" }`                                      |
+| `409`  | A guest answers but the event has `rsvpEnabled: false`                                                                           | `{ "error": "This event is not taking responses" }`                                               |
+| `409`  | The host emails a guest again who has already answered                                                                           | `{ "error": "This guest has already answered" }`                                                  |
+| `429`  | The host emails a guest again within a minute of the last email                                                                  | `{ "error": "This guest was emailed a moment ago. Try again in a minute" }`                       |
+| `429`  | The host emails a guest again after emailing 100 guests in 24 hours                                                              | `{ "error": "You have reached the limit of 100 invitation emails in 24 hours. Try again later" }` |
+| `502`  | The host emails a guest again and the mail provider refuses or cannot be reached                                                 | `{ "error": "The email could not be sent. Try again later" }`                                     |
+| `503`  | The host emails a guest again on a server without `RESEND_API_KEY` and `MAIL_FROM`                                               | `{ "error": "This server is not set up to send emails" }`                                         |
+| `413`  | An uploaded image is larger than 5 MB                                                                                            | `{ "error": "The image must be 5 MB or smaller" }`                                                |
+| `415`  | An upload is not a JPEG, PNG, WebP or AVIF image                                                                                 | `{ "error": "The image must be a JPEG, PNG, WebP or AVIF file" }`                                 |
+| `409`  | A guest accepts, the host attends or a registration is accepted, but `maxGuests` guests have already accepted                    | `{ "error": "This event is full" }`                                                               |
+| `404`  | The URL or method is not an endpoint                                                                                             | `{ "error": "Route not found: GET /api/whatever" }`                                               |
+| `500`  | Something broke on the server                                                                                                    | `{ "error": "Internal server error" }`                                                            |
 
 Validation messages you can get in `details`:
 
@@ -363,6 +453,7 @@ Validation messages you can get in `details`:
 - `startsAt is required`
 - `startsAt must be an ISO 8601 date-time with a timezone, e.g. 2026-12-01T18:00:00Z` (same for `endsAt`)
 - `endsAt must be after startsAt`
+- `startsAt must be in the future`
 - `description must be a string`, `location must be a string`, `eventType must be a string`
 - `eventType must be at most 50 characters`
 - `imageUrl must be an http or https URL`, `imageUrl must be at most 2048 characters`
@@ -374,6 +465,7 @@ Validation messages you can get in `details`:
 - `guests: every guest needs an email`
 - `guests: "not-an-email" is not a valid email address`
 - `status must be accepted or declined`
+- `checkedIn must be true or false`
 - `firstName must be a string`, `firstName must be at most 100 characters` (same for `lastName`)
 - `phone must be a string`, `phone must be at most 30 characters`, `phone must be a phone number, e.g. +1 555 010 0199`
 - `timeZone must be a string`, `timeZone must be an IANA time zone, e.g. America/New_York`
@@ -385,6 +477,7 @@ Validation messages you can get in `details`:
 - `search must be at most 100 characters`, `search must be a string` (when `search` is given twice)
 - `at least one of title, startsAt, endsAt, description, location, eventType, imageUrl, maxGuests, admissionPrice, isPublic, rsvpEnabled is required` (`PATCH` only)
 - `Request body must be a JSON object`
+- The registration endpoints use the validator's own wording: `Invalid option: expected one of "Email"|"Social Media"|"Referral"|"Other"|"Unknown"` (`referralSource`), `Invalid option: expected one of "accepted"|"declined"` (`status`), `Too big: expected string to have <=250 characters` (`referralOther`), `Invalid UUID` (an id in the URL), and `Please explain how you heard about this event` (`referralSource` is `"Other"` without a `referralOther`)
 
 ## Endpoint details
 
@@ -500,7 +593,7 @@ Only `title` and `startsAt` are needed; this is also a valid request:
 
 Response `201`: the created event object, including the new `id`, `shareToken` and `hostId`.
 
-Errors: `401` if nobody is logged in (checked before the body is validated), `400` if validation fails. Example:
+Errors: `401` if nobody is logged in (checked before the body is validated), `400` if validation fails, also when `startsAt` is in the past (`startsAt must be in the future`). Example:
 
 ```json
 {
@@ -566,9 +659,27 @@ In development the list is not empty for long: see [Sample data](#sample-data).
 
 Errors: `401` if nobody is logged in, `400` if a query parameter is invalid.
 
+### `GET /api/events/all`
+
+Returns one page of the events of every host that the logged-in user can see: all public events (`isPublic: true`), and the user's own events, private ones included. **Needs a login.** Other hosts' private events are never in it.
+
+Everything else is as for [`GET /api/events`](#get-apievents): the same query parameters, order and response shape. `counts` are the numbers for this list, the events the user can see, again whatever `status`, `isSample` and `search` are.
+
+Use `event.hostId === user.id` to tell the user's own events from the others.
+
+Errors: `401` if nobody is logged in, `400` if a query parameter is invalid.
+
+### `GET /api/events/attending`
+
+Returns one page of the events the logged-in user is going to: those where an invitation in their account has `status` `"accepted"`, whoever the host is. **Needs a login.** Private events are in it too, and so is the user's own event when they [attend it](#put-apieventsidinvitationsme). Events they were invited to but have not accepted are not.
+
+Everything else is as for [`GET /api/events`](#get-apievents): the same query parameters, order and response shape. `counts` are the numbers for this list.
+
+Errors: `401` if nobody is logged in, `400` if a query parameter is invalid.
+
 ### `GET /api/events/:id`
 
-Returns one event by its `id`.
+Returns one event by its `id`. **No login needed**, and a private event is returned like a public one: whoever has the id can read it.
 
 - `:id` must be a UUID, for example `/api/events/ba34b75b-bd29-4ed8-944a-31ec5d690cd8`.
 - No request body.
@@ -596,6 +707,7 @@ Changes some fields of an event. **Host only:** needs a login, and the logged-in
 - The body must contain at least one field from the create table above.
 - `description`, `location`, `endsAt`, `eventType`, `imageUrl`, `maxGuests` and `admissionPrice` can be cleared by sending `null`.
 - `title`, `startsAt`, `isPublic` and `rsvpEnabled` can be changed but not set to `null`.
+- A `startsAt` that differs from the stored one has to be in the future (`startsAt must be in the future`). Sent unchanged or left out, it is not checked, so an event that has started can still be changed.
 - If you send only one of the two dates, it is checked against the other one already stored. For example, moving `startsAt` to after the stored `endsAt` is rejected; send both dates together to move the whole event.
 
 Example request, renaming an event and removing its location:
@@ -627,11 +739,101 @@ Response `204` with an **empty body**. Do not call `response.json()` on it. The 
 
 Errors: `401` if nobody is logged in, `400` if `:id` is not a UUID, `404` if no event has that id (including one that was already deleted), `403` if the logged-in user is not the host.
 
+### `POST /api/events/:id/registrations`
+
+The logged-in user asks to attend an event. **Needs a login.** It creates a [registration](#the-registration-object) with `status` `"open"`, for the host to accept or decline.
+
+Request body, which may be `{}`:
+
+| Field            | Required | Type   | Notes                                                                                      |
+| ---------------- | -------- | ------ | ------------------------------------------------------------------------------------------ |
+| `referralSource` | no       | string | `"Email"`, `"Social Media"`, `"Referral"`, `"Other"` or `"Unknown"`. Left out: `"Unknown"` |
+| `referralOther`  | no       | string | Needed when `referralSource` is `"Other"`: at most 250 characters. Ignored otherwise       |
+
+```json
+{ "referralSource": "Other", "referralOther": "A poster at the library" }
+```
+
+Rules, checked in this order:
+
+- The event must have `rsvpEnabled: true` (`400`).
+- The host cannot register for their own event (`400`); they attend with [`PUT /api/events/:id/invitations/me`](#put-apieventsidinvitationsme).
+- The event must be public (`403`).
+- The event must not have [ended](#events-that-have-ended) (`409`).
+- A user who is on the guest list already, with any `status`, cannot register (`409`): they answer their invitation instead.
+- A user can register only once per event (`409`), also after being declined.
+
+`maxGuests` is not checked here: a full event still takes registrations, and it is accepting one that needs a free spot.
+
+Response `201`: the registration object.
+
+Errors: `401` if nobody is logged in, `400` if `:id` is not a UUID or the body is invalid, `404` if no event has that id, and the `400`, `403` and `409` above. Show the `error` text to the user.
+
+### `GET /api/events/:id/registrations/me`
+
+Returns the logged-in user's own registration for an event. **Needs a login**; any user can ask, for any event.
+
+Response `200`: the registration object, or `null` when the user has not registered:
+
+```json
+null
+```
+
+Errors: `401` if nobody is logged in, `400` if `:id` is not a UUID, `404` if no event has that id.
+
+### `GET /api/events/:id/registrations`
+
+Returns every registration for an event, oldest first. **Host only.**
+
+Response `200`: an array (not wrapped in an object), empty when nobody has registered. Each entry has the registration's fields without `updatedAt`, plus the `firstName`, `lastName` and `email` of the user:
+
+```json
+[
+  {
+    "id": "3f2c9a10-5d7e-4b61-8a0c-9e1d2b3c4d5e",
+    "eventId": "ba34b75b-bd29-4ed8-944a-31ec5d690cd8",
+    "userId": "22222222-2222-4222-8222-222222222222",
+    "firstName": "Grace",
+    "lastName": "Hopper",
+    "email": "grace@example.com",
+    "referralSource": "Social Media",
+    "referralOther": null,
+    "status": "open",
+    "createdAt": "2026-11-25T07:08:57.482Z"
+  }
+]
+```
+
+Registrations stay in the list after they are reviewed, and the list is returned whatever `isPublic` and `rsvpEnabled` are now, so a host who switches registration off can still review the requests that came in before.
+
+Errors: `401` if nobody is logged in, `400` if `:id` is not a UUID, `404` if no event has that id, `403` if the logged-in user is not the host.
+
+### `PATCH /api/events/:id/registrations/:registrationId`
+
+The host accepts or declines a registration. **Host only.**
+
+Request body:
+
+```json
+{ "status": "accepted" }
+```
+
+- `status` must be `"accepted"` or `"declined"`; `"open"` cannot be sent.
+- Only an `open` registration can be reviewed. One that is already accepted or declined is refused with `409`.
+- **Accepting** puts the user on the guest list as going: an invitation with their email and name and `status` `"accepted"` is created, or the invitation they already have becomes accepted. No email is sent. It takes a spot like any guest: when `maxGuests` guests have already accepted, it is refused with `409` and `{ "error": "This event is full" }`, and the registration stays `open`.
+- **Declining** changes nothing on the guest list.
+- An event that has ended can still have its open registrations reviewed.
+
+Response `200`: the registration object with its new `status`.
+
+Errors: `401` if nobody is logged in, `400` if an id is not a UUID or `status` is invalid, `404` if the event does not exist or has no registration with that id, `403` if the logged-in user is not the host, `409` if the registration was already reviewed or the event is full.
+
 ### `POST /api/events/:id/invitations`
 
 Invites guests to an event and emails each new guest their link. **Host only.** The response comes once the emails have been handed to the mail provider, so it can take a few seconds.
 
 - `:id` is the event's id (a UUID).
+- **An event that has [ended](#events-that-have-ended) takes no new guests:** the request is refused with `409` and `{ "error": "This event has already ended" }`, and nobody is invited.
 
 Request body:
 
@@ -678,7 +880,7 @@ Response `201`:
       "respondedAt": null,
       "userId": null,
       "emailSentAt": "2026-11-25T07:08:58.120Z",
-      "templateId": null,
+      "checkedInAt": null,
       "templateId": null,
       "createdAt": "2026-11-25T07:08:57.482Z",
       "updatedAt": "2026-11-25T07:08:58.120Z"
@@ -696,7 +898,7 @@ Response `201`:
 - the host has emailed 100 guests in the last 24 hours: the guests past the limit are invited but not emailed;
 - the server has no `RESEND_API_KEY` and `MAIL_FROM`, which is the default in development. The links are in the server's log.
 
-Errors: `401` if nobody is logged in, `400` if `:id` is not a UUID, validation fails or the host's own email is among the guests, `404` if no event has that id, `403` if the logged-in user is not the host.
+Errors: `401` if nobody is logged in, `400` if `:id` is not a UUID, validation fails or the host's own email is among the guests, `404` if no event has that id, `403` if the logged-in user is not the host, `409` if the event has ended.
 
 ### `GET /api/events/:id/invitations`
 
@@ -729,9 +931,48 @@ Response `200`:
 
 Errors: `401` if nobody is logged in, `400` if `:id` is not a UUID, `404` if no event has that id, `403` if the logged-in user is not the host, `409` with `{ "error": "This event is full" }` if `maxGuests` guests have already accepted.
 
+### `GET /api/events/:id/invitations/me`
+
+Returns the logged-in user's own invitation to an event: the one in their account (`userId` is their id). **Needs a login**, but not the host: any user can ask, for any event, and only ever learns about themselves.
+
+Response `200`:
+
+```json
+{ "invitation": { "...": "an invitation object" } }
+```
+
+`invitation` is `null` when the user is not on the guest list. It is a full invitation object without `avatarUrl`, including the `token` of the user's own link, so the client can send them to `/rsvp/<token>` or answer with [`PATCH /api/invitations/:token`](#patch-apiinvitationstoken).
+
+Errors: `401` if nobody is logged in, `400` if `:id` is not a UUID, `404` if no event has that id.
+
+### `PATCH /api/events/:id/invitations/:invitationId`
+
+The host checks a guest in at the event, or out again. **Host only.** The time is kept on the invitation (`checkedInAt`), so it is there on every device and after a reload.
+
+Request body:
+
+```json
+{ "checkedIn": true }
+```
+
+- `checkedIn` is required and must be `true` or `false`. Nothing else on an invitation can be changed here.
+- Only a guest with `status` `"accepted"` can be checked in; anyone else is refused with `409` and `{ "error": "Only a guest who accepted can be checked in" }`.
+- `true` sets `checkedInAt` to now; `false` sets it back to `null`, for any guest.
+- Sending the state the guest is already in changes nothing: a guest who is checked in keeps the time they have.
+- It works before, during and after the event.
+- A guest who later changes their answer to `"declined"` is not checked in any more (`checkedInAt: null`).
+
+Response `200`:
+
+```json
+{ "invitation": { "...": "an invitation object, with checkedInAt and avatarUrl" } }
+```
+
+Errors: `401` if nobody is logged in, `400` if an id is not a UUID or `checkedIn` is not a boolean, `404` if the event does not exist or has no invitation with that id, `403` if the logged-in user is not the host, `409` if the guest has not accepted.
+
 ### `DELETE /api/events/:id/invitations/:invitationId`
 
-Uninvites a guest. **Host only.** The guest's link stops working.
+Uninvites a guest. **Host only.** The guest's link stops working, and their check-in goes with the invitation.
 
 - `:invitationId` is the `id` of the invitation, not the guest's email or `token`.
 
@@ -746,6 +987,7 @@ Emails a guest their invitation again: for an invitation with `emailSentAt: null
 - `:invitationId` is the `id` of the invitation.
 - The request body is optional. It can carry `timeZone`, as when inviting: `{ "timeZone": "America/New_York" }`.
 - Only guests who have not answered (`status: "pending"`) can be emailed.
+- Nobody is emailed about an event that has [ended](#events-that-have-ended): `409` with `{ "error": "This event has already ended" }`.
 - The guest gets the same email as the first time: that of the invitation's `templateId`, or the built-in one when it is `null`.
 - The same guest can be emailed once a minute, and the limit of 100 emails per host in 24 hours applies.
 
@@ -753,7 +995,7 @@ Response `200`: the invitation object, with the new `emailSentAt`.
 
 Unlike inviting, this request fails when the email cannot be sent.
 
-Errors: `401` if nobody is logged in, `400` if an id is not a UUID or `timeZone` is not a time zone, `404` if the event does not exist or has no invitation with that id, `403` if the logged-in user is not the host, `409` if the guest has already answered, `429` if the guest was emailed in the last minute or the host has reached the limit, `502` if the mail provider refused the email, `503` if the server is not set up to send email. Show the `error` text to the host.
+Errors: `401` if nobody is logged in, `400` if an id is not a UUID or `timeZone` is not a time zone, `404` if the event does not exist or has no invitation with that id, `403` if the logged-in user is not the host, `409` if the event has ended or the guest has already answered, `429` if the guest was emailed in the last minute or the host has reached the limit, `502` if the mail provider refused the email, `503` if the server is not set up to send email. Show the `error` text to the host.
 
 ### `GET /api/invitations/:token`
 
@@ -776,7 +1018,7 @@ Errors: `404` if no invitation has that token.
 
 ### `PATCH /api/invitations/:token`
 
-A guest accepts or declines their invitation. **No login needed.** The guest can call it again to change their answer.
+A guest accepts or declines their invitation. **No login needed.** The guest can call it again to change their answer, until the event has ended.
 
 Request body:
 
@@ -793,14 +1035,16 @@ Request body:
 
 Rules:
 
+- If the event has [ended](#events-that-have-ended), every answer is refused with `409` and `{ "error": "This event has already ended" }`: a first answer and a changed one, accepting and declining. This is checked first.
 - If the event has `rsvpEnabled: false`, every answer is refused with `409`.
+- Declining clears a check-in: `checkedInAt` becomes `null`.
 - If the event has a `maxGuests` and that many guests have already accepted, accepting is refused with `409`. Declining always works, and a guest who has already accepted keeps their spot.
-- `email`, `eventId`, `token`, `userId` and `emailSentAt` cannot be changed; sending them has no effect.
+- `email`, `eventId`, `token`, `userId`, `emailSentAt` and `checkedInAt` cannot be changed; sending them has no effect.
 - **Being logged in makes no difference:** whoever holds the link answers for the invited guest, and `userId` stays what it is. An invitation is only ever in the account of the user with the invited email (see "Matching by email" under inviting guests).
 
 Response `200`: the same shape as `GET /api/invitations/:token`, with the new `status` and `respondedAt`.
 
-Errors: `400` if validation fails, `404` if no invitation has that token, `409` if the event is not taking responses or is full. Show the `error` text of a `409` to the guest.
+Errors: `400` if validation fails, `404` if no invitation has that token, `409` if the event has ended, is not taking responses or is full. Show the `error` text of a `409` to the guest.
 
 ### `GET /api/email-templates`
 
@@ -993,6 +1237,19 @@ export const createEvent = (input: CreateEventInput) =>
 
 export const getEvent = (id: string) => api<Event>(`/events/${id}`)
 
+// The three lists take the same query: '' for the user's own events, '/all' for those plus every
+// public event, '/attending' for the events the user is going to. All need a login.
+export const listEvents = (
+  list: '' | '/all' | '/attending',
+  query: { page?: number; pageSize?: number; status?: EventStatus; search?: string } = {},
+) => {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== '') params.set(key, String(value))
+  }
+  return api<EventList>(`/events${list}?${params}`)
+}
+
 export const getEventByShareToken = (shareToken: string) =>
   api<Event>(`/events/share/${encodeURIComponent(shareToken)}`)
 
@@ -1014,6 +1271,7 @@ export const uploadImage = async (file: File) =>
 
 // Host only. Guests who were already invited come back in alreadyInvited, not as an error.
 // An invitation that comes back with emailSentAt: null was stored but not emailed.
+// Throws "This event has already ended" for an event that is over.
 export const inviteGuests = (eventId: string, guests: GuestInput[]) =>
   api<{ invitations: Invitation[]; alreadyInvited: string[] }>(`/events/${eventId}/invitations`, {
     method: 'POST',
@@ -1037,11 +1295,60 @@ export const attendOwnEvent = (eventId: string) =>
 export const removeInvitation = (eventId: string, invitationId: string) =>
   api<void>(`/events/${eventId}/invitations/${invitationId}`, { method: 'DELETE' })
 
+// Host only: checks a guest in at the event (true) or out again (false).
+// Throws "Only a guest who accepted can be checked in" for anyone else.
+export const setGuestCheckedIn = async (
+  eventId: string,
+  invitationId: string,
+  checkedIn: boolean,
+) =>
+  (
+    await api<{ invitation: Invitation }>(`/events/${eventId}/invitations/${invitationId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ checkedIn }),
+    })
+  ).invitation
+
+// Any logged-in user: their own invitation to the event, or null when they are not invited.
+export const getMyInvitation = async (eventId: string) =>
+  (await api<{ invitation: Invitation | null }>(`/events/${eventId}/invitations/me`)).invitation
+
+// A logged-in user asks to attend a public event. Throws with a message for the user when it
+// is refused: "Only public events take registrations", "This event has already ended", ...
+export const register = (
+  eventId: string,
+  input: { referralSource?: ReferralSource; referralOther?: string } = {},
+) =>
+  api<Registration>(`/events/${eventId}/registrations`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+
+// null when the user has not registered.
+export const getMyRegistration = (eventId: string) =>
+  api<Registration | null>(`/events/${eventId}/registrations/me`)
+
+// Host only.
+export const getRegistrations = (eventId: string) =>
+  api<RegistrationWithUser[]>(`/events/${eventId}/registrations`)
+
+// Host only. Throws "This event is full" when accepting needs a spot that is not there.
+export const reviewRegistration = (
+  eventId: string,
+  registrationId: string,
+  status: 'accepted' | 'declined',
+) =>
+  api<Registration>(`/events/${eventId}/registrations/${registrationId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status }),
+  })
+
 // For the guest's page. No login needed; `token` comes from the URL of the guest's link.
 export const getInvitation = (token: string) =>
   api<InvitationWithEvent>(`/invitations/${encodeURIComponent(token)}`)
 
-// Throws "This event is full" or "This event is not taking responses" when the answer is refused.
+// Throws "This event is full", "This event is not taking responses" or "This event has already
+// ended" when the answer is refused.
 export const answerInvitation = (
   token: string,
   answer: {
@@ -1063,6 +1370,9 @@ Form inputs give you strings, so convert them before sending:
 // date = "2026-12-01" from <input type="date">, time = "18:00" from <input type="time">
 const startsAt = new Date(`${date}T${time}`).toISOString()
 
+// The end is optional. An end time without an end date is on the day the event starts.
+const endsAt = endTime ? new Date(`${endDate || date}T${endTime}`).toISOString() : null
+
 // "ada@example.com, grace@example.com" from a textarea, for inviteGuests()
 const guests = guestText
   .split(',')
@@ -1080,19 +1390,20 @@ const isPublic = publicCheckbox.checked
 
 How the create-event form maps to the API:
 
-| Form field             | API field                                                                            |
-| ---------------------- | ------------------------------------------------------------------------------------ |
-| Event Title            | `title`                                                                              |
-| Description            | `description`                                                                        |
-| Date + Time            | `startsAt` (combined, see above)                                                     |
-| Location               | `location`                                                                           |
-| Event Type             | `eventType`                                                                          |
-| Image                  | `imageUrl`: upload the file with `POST /api/uploads` first, then send its `url`      |
-| Invite Guests          | Not an event field: call `POST /api/events/:id/invitations` after creating the event |
-| Maximum Guest Capacity | `maxGuests`                                                                          |
-| Admission Price        | `admissionPrice`                                                                     |
-| Public Event           | `isPublic`                                                                           |
-| Guest Registration     | `rsvpEnabled`                                                                        |
+| Form field              | API field                                                                            |
+| ----------------------- | ------------------------------------------------------------------------------------ |
+| Event Title             | `title`                                                                              |
+| Description             | `description`                                                                        |
+| Start Date + Start Time | `startsAt` (combined, see above). Required, and not in the past                      |
+| End Date + End Time     | `endsAt` (combined, see above). Optional: `null` when left empty                     |
+| Location                | `location`. Optional                                                                 |
+| Event Type              | `eventType`                                                                          |
+| Image                   | `imageUrl`: upload the file with `POST /api/uploads` first, then send its `url`      |
+| Invite Guests           | Not an event field: call `POST /api/events/:id/invitations` after creating the event |
+| Maximum Guest Capacity  | `maxGuests`. Optional: `null` (no limit) when left empty                             |
+| Admission Price         | `admissionPrice`. Optional: `null` when left empty                                   |
+| Public Event            | `isPublic`                                                                           |
+| Guest Registration      | `rsvpEnabled`                                                                        |
 
 ## Keeping this file up to date
 
@@ -1100,8 +1411,9 @@ Update this file whenever an endpoint or a validation rule changes. The source o
 
 - Routes: `src/app.ts`, `src/routes/auth.ts`, `src/routes/events.ts`, `src/routes/invitations.ts`, `src/routes/email-templates.ts`, `src/routes/uploads.ts`, `src/routes/health.ts`
 - Which routes need a login: the ones with `requireAuth` (`src/middleware/require-auth.ts`)
-- Input validation: `src/schemas/events-schema.ts`, `src/schemas/invitations-schema.ts`, `src/schemas/email-templates-schema.ts`, `src/schemas/auth-schema.ts`
-- Business rules: `src/services/events-service.ts`, `src/services/invitations-service.ts`, `src/services/auth-service.ts`, `src/services/uploads-service.ts`
+- Registrations: their routes are in `src/routes/events.ts`, next to the events'
+- Input validation: `src/schemas/events-schema.ts`, `src/schemas/invitations-schema.ts`, `src/schemas/registrations-schema.ts`, `src/schemas/email-templates-schema.ts`, `src/schemas/auth-schema.ts`
+- Business rules: `src/services/events-service.ts`, `src/services/invitations-service.ts`, `src/services/registrations-service.ts`, `src/services/email-templates-service.ts`, `src/services/auth-service.ts`, `src/services/uploads-service.ts`
 - Writing a message with AI: what the model is told in `src/ai/invitation-message.ts`, how it is asked in `src/ai/index.ts`
 - Invitation emails: what they say in `src/mail/invitation-email.ts`, the hosts' own templates in `src/mail/email-template.ts` and `src/mail/markdown.ts`, how they are sent in `src/mail/index.ts`
 - Uploaded images: which files are accepted in `src/storage/image-type.ts`, where they are kept in `src/storage/index.ts`

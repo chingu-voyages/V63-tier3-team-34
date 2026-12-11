@@ -1,22 +1,13 @@
 import * as registrationsRepo from '../db/registrations-repo.js'
 import * as eventsRepo from '../db/events-repo.js'
 import * as invitationsRepo from '../db/invitations-repo.js'
-import type { Event, Registration } from '../db/schema.js'
+import type { Registration } from '../db/schema.js'
 import * as eventsService from './events-service.js'
 import { HttpError } from '../errors/http-error.js'
 import type {
   CreateRegistrationInput,
   UpdateRegistrationInput,
 } from '../schemas/registrations-schema.js'
-
-const HOUR_MS = 60 * 60 * 1000
-
-/** Whether the event is over: the same rule as the "past" status of the event lists. */
-function hasEnded(event: Event, now: Date): boolean {
-  const endsAt =
-    event.endsAt ?? new Date(event.startsAt.getTime() + eventsRepo.OPEN_ENDED_EVENT_HOURS * HOUR_MS)
-  return endsAt <= now
-}
 
 const registrationNotFound = (): HttpError => new HttpError(404, 'Registration not found')
 const alreadyReviewed = (): HttpError =>
@@ -50,9 +41,7 @@ export async function createRegistration(
     throw new HttpError(403, 'Only public events take registrations')
   }
 
-  if (hasEnded(event, new Date())) {
-    throw new HttpError(409, 'This event has already ended')
-  }
+  if (eventsService.hasEnded(event)) throw eventsService.eventEnded()
 
   // An invited guest answers their invitation instead: they are on the guest list already.
   if (await invitationsRepo.findInvitationByEventAndUser(eventId, userId)) {

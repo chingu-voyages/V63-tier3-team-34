@@ -9,6 +9,7 @@ const mail = vi.hoisted(() => ({ configured: true }))
 
 vi.mock('../db/events-repo.js', () => ({
   findEventById: vi.fn(),
+  OPEN_ENDED_EVENT_HOURS: 24,
 }))
 vi.mock('../db/invitations-repo.js', () => ({
   createInvitations: vi.fn(),
@@ -18,6 +19,7 @@ vi.mock('../db/invitations-repo.js', () => ({
   findGuestAvatarUrls: vi.fn(),
   acceptAsGuest: vi.fn(),
   markInvitationsEmailed: vi.fn(),
+  setInvitationCheckedIn: vi.fn(),
   countInvitationsEmailedSince: vi.fn(),
   deleteInvitation: vi.fn(),
   findInvitationByToken: vi.fn(),
@@ -45,6 +47,7 @@ const {
   findGuestAvatarUrls,
   acceptAsGuest,
   markInvitationsEmailed,
+  setInvitationCheckedIn,
   countInvitationsEmailedSince,
   deleteInvitation,
   findInvitationByToken,
@@ -98,6 +101,7 @@ const invitation: Invitation = {
   respondedAt: null,
   userId: null,
   emailSentAt: null,
+  checkedInAt: null,
   templateId: null,
   createdAt: new Date('2026-11-20T00:00:00Z'),
   updatedAt: new Date('2026-11-20T00:00:00Z'),
@@ -134,7 +138,18 @@ const invite = (body: unknown) =>
     .set('Cookie', sessionCookie)
     .send(body as object)
 
+// A week before the event of these tests. Nobody is invited to, or answers for, an event that
+// is over, so the clock is held where it is still to come. Only `Date` is faked.
+const NOW = new Date('2026-11-24T12:00:00Z')
+/** The same event, over since yesterday. */
+const endedEvent: Event = {
+  ...event,
+  startsAt: new Date('2026-11-22T18:00:00Z'),
+  endsAt: new Date('2026-11-23T18:00:00Z'),
+}
+
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: NOW })
   vi.mocked(findEventById).mockReset().mockResolvedValue(event)
   vi.mocked(createInvitations).mockReset().mockResolvedValue([])
   vi.mocked(findInvitationsByEventId).mockReset()
@@ -151,6 +166,7 @@ beforeEach(() => {
         .filter((guest) => ids.includes(guest.id))
         .map((guest) => ({ ...guest, emailSentAt: sentAt })),
     )
+  vi.mocked(setInvitationCheckedIn).mockReset()
   vi.mocked(countInvitationsEmailedSince).mockReset().mockResolvedValue(0)
   vi.mocked(mailer.send).mockReset().mockResolvedValue()
   // The host has not written their own invitation, unless a test says so.
@@ -165,6 +181,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks()
+  vi.useRealTimers()
 })
 
 describe('POST /api/events/:id/invitations', () => {
@@ -193,6 +210,7 @@ describe('POST /api/events/:id/invitations', () => {
           respondedAt: null,
           userId: null,
           emailSentAt: expect.any(String),
+          checkedInAt: null,
           templateId: null,
           createdAt: '2026-11-20T00:00:00.000Z',
           updatedAt: '2026-11-20T00:00:00.000Z',
@@ -279,6 +297,26 @@ describe('POST /api/events/:id/invitations', () => {
     const res = await invite({ guests: [{ email: 'grace@example.com' }], templateId: 'friends' })
     expect(res.status).toBe(400)
     expect(res.body.details).toEqual(['templateId must be a valid UUID'])
+  })
+
+  it('invites nobody to an event that has ended', async () => {
+    vi.mocked(findEventById).mockResolvedValue(endedEvent)
+    const res = await invite({ guests: [{ email: 'grace@example.com' }] })
+    expect(res.status).toBe(409)
+    expect(res.body).toEqual({ error: 'This event has already ended' })
+    expect(createInvitations).not.toHaveBeenCalled()
+    expect(mailer.send).not.toHaveBeenCalled()
+  })
+
+  it('still invites to an event that has started and is not over', async () => {
+    // No end time: taken to last 24 hours.
+    vi.mocked(findEventById).mockResolvedValue({
+      ...event,
+      startsAt: new Date('2026-11-24T09:00:00Z'),
+    })
+    vi.mocked(createInvitations).mockResolvedValue([invitation])
+    const res = await invite({ guests: [{ email: 'grace@example.com' }] })
+    expect(res.status).toBe(201)
   })
 
   it('reports guests who were already invited instead of inviting them again', async () => {
@@ -638,6 +676,14 @@ describe('POST /api/events/:id/invitations/:invitationId/send', () => {
     expect(markInvitationsEmailed).not.toHaveBeenCalled()
   })
 
+  it('does not email a guest of an event that has ended', async () => {
+    vi.mocked(findEventById).mockResolvedValue(endedEvent)
+    const res = await send()
+    expect(res.status).toBe(409)
+    expect(res.body).toEqual({ error: 'This event has already ended' })
+    expect(mailer.send).not.toHaveBeenCalled()
+  })
+
   it('answers 503 and writes the link to the log when the server cannot send email', async () => {
     mail.configured = false
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
@@ -672,6 +718,105 @@ describe('POST /api/events/:id/invitations/:invitationId/send', () => {
     expect(res.status).toBe(400)
     expect(res.body.details).toEqual(['timeZone must be an IANA time zone, e.g. America/New_York'])
     expect(mailer.send).not.toHaveBeenCalled()
+  })
+})
+
+describe('PATCH /api/events/:id/invitations/:invitationId', () => {
+  const url = `${invitationsUrl}/${invitation.id}`
+  const checkIn = (body: unknown) =>
+    request(app)
+      .patch(url)
+      .set('Cookie', sessionCookie)
+      .send(body as object)
+  const accepted: Invitation = {
+    ...invitation,
+    status: 'accepted',
+    respondedAt: new Date('2026-11-21T00:00:00Z'),
+  }
+  const checkedIn: Invitation = { ...accepted, checkedInAt: new Date('2026-11-24T11:00:00Z') }
+
+  beforeEach(() => {
+    // The database as it would answer: the invitation with the time it was given.
+    vi.mocked(setInvitationCheckedIn).mockImplementation(async (_eventId, _id, checkedInAt) => ({
+      ...accepted,
+      checkedInAt,
+    }))
+  })
+
+  it('checks in a guest who accepted, and keeps the time', async () => {
+    vi.mocked(findInvitationById).mockResolvedValue(accepted)
+    const res = await checkIn({ checkedIn: true })
+    expect(res.status).toBe(200)
+    expect(res.body.invitation).toMatchObject({
+      id: invitation.id,
+      checkedInAt: NOW.toISOString(),
+      avatarUrl: null,
+    })
+    expect(setInvitationCheckedIn).toHaveBeenCalledExactlyOnceWith(event.id, invitation.id, NOW)
+  })
+
+  it('checks a guest out again', async () => {
+    vi.mocked(findInvitationById).mockResolvedValue(checkedIn)
+    const res = await checkIn({ checkedIn: false })
+    expect(res.status).toBe(200)
+    expect(res.body.invitation.checkedInAt).toBeNull()
+    expect(setInvitationCheckedIn).toHaveBeenCalledExactlyOnceWith(event.id, invitation.id, null)
+  })
+
+  it('keeps the time of a guest who is checked in already', async () => {
+    vi.mocked(findInvitationById).mockResolvedValue(checkedIn)
+    const res = await checkIn({ checkedIn: true })
+    expect(res.status).toBe(200)
+    expect(res.body.invitation.checkedInAt).toBe('2026-11-24T11:00:00.000Z')
+    expect(setInvitationCheckedIn).not.toHaveBeenCalled()
+  })
+
+  it.each(['pending', 'declined'] as const)(
+    'does not check in a guest whose answer is %s',
+    async (status) => {
+      vi.mocked(findInvitationById).mockResolvedValue({ ...invitation, status })
+      const res = await checkIn({ checkedIn: true })
+      expect(res.status).toBe(409)
+      expect(res.body).toEqual({ error: 'Only a guest who accepted can be checked in' })
+      expect(setInvitationCheckedIn).not.toHaveBeenCalled()
+    },
+  )
+
+  it('refuses a guest who took their yes back while the request was on its way', async () => {
+    vi.mocked(findInvitationById).mockResolvedValue(accepted)
+    vi.mocked(setInvitationCheckedIn).mockResolvedValue(undefined)
+    const res = await checkIn({ checkedIn: true })
+    expect(res.status).toBe(409)
+  })
+
+  it('returns 404 when the event has no such invitation', async () => {
+    vi.mocked(findInvitationById).mockResolvedValue(undefined)
+    const res = await checkIn({ checkedIn: true })
+    expect(res.status).toBe(404)
+    expect(res.body.error).toBe('Invitation not found')
+  })
+
+  it('rejects a request without a session', async () => {
+    const res = await request(app).patch(url).send({ checkedIn: true })
+    expect(res.status).toBe(401)
+    expect(setInvitationCheckedIn).not.toHaveBeenCalled()
+  })
+
+  it('refuses a user who is not the host', async () => {
+    vi.mocked(findEventById).mockResolvedValue({ ...event, hostId: otherUserId })
+    const res = await checkIn({ checkedIn: true })
+    expect(res.status).toBe(403)
+    expect(setInvitationCheckedIn).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['a missing checkedIn', {}],
+    ['a checkedIn that is not a boolean', { checkedIn: 'yes' }],
+  ])('rejects %s', async (_name, body) => {
+    const res = await checkIn(body)
+    expect(res.status).toBe(400)
+    expect(res.body.details).toEqual(['checkedIn must be true or false'])
+    expect(setInvitationCheckedIn).not.toHaveBeenCalled()
   })
 })
 
@@ -975,6 +1120,38 @@ describe('PATCH /api/invitations/:token', () => {
       expect(res.body).toEqual({ error: 'This event is not taking responses' })
     },
   )
+
+  it.each([
+    ['pending', 'accepted'],
+    ['declined', 'accepted'],
+    ['accepted', 'declined'],
+  ] as const)(
+    'refuses a guest who is %s and answers %s once the event has ended',
+    async (current, status) => {
+      givenState({
+        invitation: { status: current },
+        event: { startsAt: endedEvent.startsAt, endsAt: endedEvent.endsAt },
+      })
+      const res = await request(app).patch(url).send({ status })
+      expect(res.status).toBe(409)
+      expect(res.body).toEqual({ error: 'This event has already ended' })
+    },
+  )
+
+  it('still takes an answer while the event is going on', async () => {
+    givenState({ event: { startsAt: new Date('2026-11-24T09:00:00Z') } })
+    const res = await request(app).patch(url).send({ status: 'accepted' })
+    expect(res.status).toBe(200)
+  })
+
+  it('checks out a guest who was checked in and now declines', async () => {
+    const checkedInAt = new Date('2026-11-24T11:00:00Z')
+    givenState({ invitation: { status: 'accepted', checkedInAt } })
+    const kept = await request(app).patch(url).send({ status: 'accepted' })
+    expect(kept.body.invitation.checkedInAt).toBe(checkedInAt.toISOString())
+    const declined = await request(app).patch(url).send({ status: 'declined' })
+    expect(declined.body.invitation.checkedInAt).toBeNull()
+  })
 
   it('returns 404 for an unknown token', async () => {
     vi.mocked(answerInvitationByToken).mockResolvedValue(undefined)

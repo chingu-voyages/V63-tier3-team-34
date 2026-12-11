@@ -169,6 +169,7 @@ function stubServer(
           respondedAt: null,
           userId: null,
           emailSentAt: emailsFail ? null : '2999-01-01T00:00:00.000Z',
+          checkedInAt: null,
           templateId: null,
           createdAt: '2999-01-01T00:00:00.000Z',
           updatedAt: '2999-01-01T00:00:00.000Z',
@@ -377,7 +378,8 @@ describe('App', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Annual Holiday Gala' })).toBeTruthy()
     expect(screen.getByText('45 Guests')).toBeTruthy()
     expect(screen.getByText('Dec 05, 2999')).toBeTruthy()
-    expect(screen.getByText('7:00 PM')).toBeTruthy()
+    // When it starts, and when it ends on that day.
+    expect(screen.getByText('7:00 PM – 11:00 PM')).toBeTruthy()
     expect(screen.getByText('$50')).toBeTruthy()
 
     // Back in the list, the card has the fresh data too, without asking for the list again.
@@ -474,6 +476,26 @@ describe('App', () => {
   const field = (placeholder: string) => screen.getByPlaceholderText(placeholder)
   const type = (element: Element, value: string) => fireEvent.change(element, { target: { value } })
 
+  it('gives a new event up with Cancel, back on the list with nothing saved', async () => {
+    const fetchMock = stubServer(ada, [])
+    window.history.replaceState({}, '', '/eventdashboard/my-events')
+    render(<App />)
+    await screen.findByRole('heading', { name: 'No events yet' })
+
+    fireEvent.click(screen.getByText('Create Event'))
+    type(field('Enter event title'), 'Launch Party')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+    // The list the form was opened from, and the form is gone.
+    expect(window.location.pathname).toBe('/eventdashboard/my-events')
+    expect(screen.queryByPlaceholderText('Enter event title')).toBeNull()
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false)
+
+    // The next new event starts from an empty form.
+    fireEvent.click(screen.getByText('Create Event'))
+    expect(field('Enter event title')).toHaveProperty('value', '')
+  })
+
   it('creates an event through the API and shows it in the list', async () => {
     const events: ApiEvent[] = []
     const fetchMock = stubServer(ada, events)
@@ -520,6 +542,8 @@ describe('App', () => {
         location: 'HQ',
         eventType: 'Workshop',
         startsAt: local(2999, 2, 4, 18, 30),
+        // The form was given no end time.
+        endsAt: null,
         // The address the upload was stored at, not the file and not its preview.
         imageUrl: uploadedImageUrl,
         maxGuests: 40,
@@ -848,7 +872,7 @@ describe('App', () => {
         location: 'Grand Ballroom',
         eventType: 'Social',
         startsAt: local(2999, 11, 6, 19, 0),
-        // The event keeps its four hours.
+        // The end moved with the start in the form: the event keeps its four hours.
         endsAt: local(2999, 11, 6, 23, 0),
         imageUrl: 'https://images.example.com/gala.png',
         maxGuests: 45,
@@ -1129,6 +1153,8 @@ describe('App', () => {
         location: 'HQ',
         eventType: 'Workshop',
         startsAt: local(2999, 2, 4, 18, 30),
+        // The form was given no end time.
+        endsAt: null,
         imageUrl: uploadedImageUrl,
         maxGuests: 40,
         admissionPrice: 12.5,

@@ -18,13 +18,21 @@ import { ApiError, EVENT_IMAGE_TYPES, eventImageProblem, uploadEventImage } from
 import EmailTemplateSelect from './EmailTemplateSelect'
 import InviteGuestDialog, { type GuestDetails } from './InviteGuestDialog'
 import { loadDraftImage, type EventDraft } from './eventDraft'
+import { endOf, moveEndWithStart, todayForInput } from './eventForm'
 
 export interface EventData {
   id?: string
   title: string
   description: string
+  /** When the event starts, as the date and time inputs hold them: `2026-12-05` and `19:00`. */
   date: string
   time: string
+  /**
+   * When it ends, in the same formats. Both `''` (or left out) for an event without an end
+   * time; an end time without an end date is on the day the event starts.
+   */
+  endDate?: string
+  endTime?: string
   location: string
   eventType: string
   /** The URL of the event's picture, as the API stores it. `''` when it has none. */
@@ -96,12 +104,16 @@ export type InvitedGuest = GuestDetails
 const MAX_INVITED_GUESTS = 100
 
 type Tab = 'details' | 'guests' | 'settings'
+/** The steps of the form, in the order they are walked through. */
+const tabOrder: Tab[] = ['details', 'guests', 'settings']
 
 const defaultEvent: EventData = {
   title: '',
   description: '',
   date: '',
   time: '',
+  endDate: '',
+  endTime: '',
   location: '',
   eventType: 'Team Building',
   image: '',
@@ -132,6 +144,8 @@ export default function CreateEvent({
   const [rsvpEnabled, setRsvpEnabled] = useState(initial?.rsvpEnabled ?? true)
   const [saving, setSaving] = useState(false)
   const [saveErrors, setSaveErrors] = useState<string[]>([])
+  // What has to be put right in the form before it can go on or be saved.
+  const [formProblem, setFormProblem] = useState('')
   // A picture the user picked that is not on the server yet: it is uploaded when the form is
   // saved, so a form that is cancelled leaves no file behind.
   const [imageFile, setImageFile] = useState<File | null>(null)
@@ -170,6 +184,12 @@ export default function CreateEvent({
   const imageInputRef = useRef<HTMLInputElement>(null)
 
   const isEditing = Boolean(initialEvent)
+
+  // The earliest day the date picker offers. An event cannot be put in the past; one that is
+  // being edited and started before today keeps the day it has.
+  const today = todayForInput()
+  const earliestStartDate =
+    initialEvent?.date && initialEvent.date < today ? initialEvent.date : today
 
   useEffect(() => {
     const query = event.location.trim()
@@ -260,10 +280,12 @@ export default function CreateEvent({
   }, [draft])
 
   const updateField = (field: keyof EventData, value: string) => {
-    setEvent((prev) => ({
-      ...prev,
-      [field]: value,
-    }))
+    setFormProblem('')
+    setEvent((prev) => {
+      const next = { ...prev, [field]: value }
+      // Moving the start moves an end that is set along with it.
+      return field === 'date' || field === 'time' ? moveEndWithStart(prev, next) : next
+    })
   }
 
   const chooseImage = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -292,19 +314,75 @@ export default function CreateEvent({
     updateField('image', '')
   }
 
+  /**
+   * What is wrong with what one step of the form holds, or null when nothing is. Asked before
+   * leaving a step for a later one and again before saving: by then the fields of the other
+   * steps are not on the page, so the browser's own checks do not see them.
+   *
+   * Only the title and the start are required, as on the server. Location, capacity and price
+   * can be left empty: an empty capacity is an event without a limit.
+   */
+  const problemOn = (tab: Tab): string | null => {
+    if (tab === 'details') {
+      if (!event.title.trim()) return 'Enter a title for the event.'
+      if (!event.date || !event.time) return 'Choose the date and time the event starts.'
+      const start = new Date(`${event.date}T${event.time}`)
+      // An event that has started can still be edited, as long as its start is left alone.
+      const startKept =
+        isEditing && event.date === initialEvent?.date && event.time === initialEvent?.time
+      if (!startKept && start < new Date()) {
+        return 'The event cannot start in the past. Choose a later date or time.'
+      }
+      if (event.endDate && !event.endTime) {
+        return 'Choose the time the event ends, or clear its end date.'
+      }
+      const end = endOf(event)
+      if (end && end <= start) return 'The event has to end after it starts.'
+    }
+    if (tab === 'guests') {
+      if (maxGuests !== '' && !(Number.isInteger(Number(maxGuests)) && Number(maxGuests) >= 1)) {
+        return 'The guest capacity has to be a whole number of 1 or more. Leave it empty for no limit.'
+      }
+      if (admissionPrice !== '' && !/^\d+(\.\d{1,2})?$/.test(admissionPrice.trim())) {
+        return 'The admission price has to be 0 or more, with at most two decimals. Leave it empty for a free event.'
+      }
+    }
+    return null
+  }
+
+  /** The first problem on the steps before `target`, shown on the step it is on. True when there is none. */
+  const stepsAreFine = (steps: Tab[]): boolean => {
+    for (const tab of steps) {
+      const problem = problemOn(tab)
+      if (problem) {
+        setActiveTab(tab)
+        setFormProblem(problem)
+        return false
+      }
+    }
+    setFormProblem('')
+    return true
+  }
+
+  /**
+   * Opens a step of the form, from the tabs at the top as much as from Continue and Previous.
+   * Going back is always possible; going on needs the steps before the target to be in order.
+   */
+  const goToTab = (target: Tab) => {
+    const to = tabOrder.indexOf(target)
+    if (to > tabOrder.indexOf(activeTab)) {
+      // The browser's own checks, on the fields of the step on screen.
+      if (!formRef.current?.reportValidity()) return
+      if (!stepsAreFine(tabOrder.slice(0, to))) return
+    }
+    setFormProblem('')
+    setActiveTab(target)
+  }
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (saving) return
-
-    if (!event.title.trim()) {
-      alert('Please enter an event title.')
-      return
-    }
-
-    if (!event.date || !event.time) {
-      alert('Please select an event date and time.')
-      return
-    }
+    if (!stepsAreFine(tabOrder)) return
 
     setSaving(true)
     setSaveErrors([])
@@ -409,7 +487,7 @@ export default function CreateEvent({
             <button
               key={tab.id}
               type="button"
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => goToTab(tab.id)}
               className={`relative flex items-center gap-2 py-4 text-xs font-semibold transition ${
                 activeTab === tab.id ? 'text-indigo-600' : 'text-slate-500 hover:text-slate-800'
               }`}
@@ -446,11 +524,12 @@ export default function CreateEvent({
               <div className="space-y-4">
                 {/* Event Title */}
                 <div>
-                  <label className={labelClass}>
+                  <label htmlFor="event-title" className={labelClass}>
                     Event Title <span className="text-red-500">*</span>
                   </label>
 
                   <input
+                    id="event-title"
                     type="text"
                     required
                     maxLength={100}
@@ -482,8 +561,8 @@ export default function CreateEvent({
                 {/* Date and Time */}
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className={labelClass}>
-                      Date <span className="text-red-500">*</span>
+                    <label htmlFor="event-start-date" className={labelClass}>
+                      Start Date <span className="text-red-500">*</span>
                     </label>
 
                     <div className="relative">
@@ -493,8 +572,10 @@ export default function CreateEvent({
                       />
 
                       <input
+                        id="event-start-date"
                         type="date"
                         required
+                        min={earliestStartDate}
                         value={event.date}
                         onChange={(e) => updateField('date', e.target.value)}
                         className={`${inputClass} pl-9`}
@@ -503,8 +584,8 @@ export default function CreateEvent({
                   </div>
 
                   <div>
-                    <label className={labelClass}>
-                      Time <span className="text-red-500">*</span>
+                    <label htmlFor="event-start-time" className={labelClass}>
+                      Start Time <span className="text-red-500">*</span>
                     </label>
 
                     <div className="relative">
@@ -514,6 +595,7 @@ export default function CreateEvent({
                       />
 
                       <input
+                        id="event-start-time"
                         type="time"
                         required
                         value={event.time}
@@ -524,16 +606,72 @@ export default function CreateEvent({
                   </div>
                 </div>
 
+                {/* End Date and Time: optional */}
+                <div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="event-end-date" className={labelClass}>
+                        End Date <span className="font-normal text-slate-400">(optional)</span>
+                      </label>
+
+                      <div className="relative">
+                        <CalendarDays
+                          size={15}
+                          className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500"
+                        />
+
+                        <input
+                          id="event-end-date"
+                          type="date"
+                          // Not before the event starts.
+                          min={event.date || earliestStartDate}
+                          value={event.endDate ?? ''}
+                          onChange={(e) => updateField('endDate', e.target.value)}
+                          className={`${inputClass} pl-9`}
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label htmlFor="event-end-time" className={labelClass}>
+                        End Time <span className="font-normal text-slate-400">(optional)</span>
+                      </label>
+
+                      <div className="relative">
+                        <Clock
+                          size={15}
+                          className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500"
+                        />
+
+                        <input
+                          id="event-end-time"
+                          type="time"
+                          value={event.endTime ?? ''}
+                          onChange={(e) => updateField('endTime', e.target.value)}
+                          className={`${inputClass} pl-9`}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <p className="mt-2 text-[10px] text-slate-400">
+                    An end time alone is on the day the event starts. Without an end, the event
+                    counts as ongoing for 24 hours.
+                  </p>
+                </div>
+
                 {/* Location Autocomplete */}
                 <div>
-                  <label className={labelClass}>Event Location</label>
+                  <label htmlFor="event-location" className={labelClass}>
+                    Event Location <span className="font-normal text-slate-400">(optional)</span>
+                  </label>
 
                   <div className="relative">
                     <MapPin size={15} className="absolute left-3 top-3.5 z-10 text-slate-500" />
 
                     <input
+                      id="event-location"
                       type="text"
-                      required
                       placeholder="Search for a city worldwide..."
                       value={event.location}
                       autoComplete="off"
@@ -844,33 +982,50 @@ export default function CreateEvent({
               {/* Guest Capacity and Admission Price */}
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
-                  <label className={labelClass}>Maximum Guest Capacity</label>
+                  <label htmlFor="event-max-guests" className={labelClass}>
+                    Maximum Guest Capacity{' '}
+                    <span className="font-normal text-slate-400">(optional)</span>
+                  </label>
 
                   <input
+                    id="event-max-guests"
                     type="number"
-                    required
                     min="1"
                     step="1"
                     placeholder="e.g. 50"
                     value={maxGuests}
-                    onChange={(e) => setMaxGuests(e.target.value)}
+                    onChange={(e) => {
+                      setFormProblem('')
+                      setMaxGuests(e.target.value)
+                    }}
                     className={inputClass}
                   />
+
+                  <p className="mt-1 text-[10px] text-slate-400">Leave empty for no limit.</p>
                 </div>
 
                 <div>
-                  <label className={labelClass}>Admission Price</label>
+                  <label htmlFor="event-admission-price" className={labelClass}>
+                    Admission Price <span className="font-normal text-slate-400">(optional)</span>
+                  </label>
 
                   <input
+                    id="event-admission-price"
                     type="number"
-                    required
                     min="0"
                     step="0.01"
                     placeholder="0 for free events"
                     value={admissionPrice}
-                    onChange={(e) => setAdmissionPrice(e.target.value)}
+                    onChange={(e) => {
+                      setFormProblem('')
+                      setAdmissionPrice(e.target.value)
+                    }}
                     className={inputClass}
                   />
+
+                  <p className="mt-1 text-[10px] text-slate-400">
+                    Leave empty or 0 for a free event.
+                  </p>
                 </div>
               </div>
             </div>
@@ -920,6 +1075,16 @@ export default function CreateEvent({
             </p>
           )}
 
+          {/* What to put right before going on */}
+          {formProblem && (
+            <p
+              role="alert"
+              className="mx-6 mb-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700"
+            >
+              {formProblem}
+            </p>
+          )}
+
           {/* Why the last save did not go through */}
           {saveErrors.length > 0 && (
             <div
@@ -950,7 +1115,7 @@ export default function CreateEvent({
               {activeTab !== 'details' && (
                 <button
                   type="button"
-                  onClick={() => setActiveTab(activeTab === 'settings' ? 'guests' : 'details')}
+                  onClick={() => goToTab(activeTab === 'settings' ? 'guests' : 'details')}
                   className="rounded-lg border border-slate-300 px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                 >
                   Previous
@@ -960,17 +1125,7 @@ export default function CreateEvent({
               {activeTab !== 'settings' ? (
                 <button
                   type="button"
-                  onClick={(e) => {
-                    e.preventDefault()
-
-                    if (activeTab === 'details' || activeTab === 'guests') {
-                      const isValid = formRef.current?.reportValidity()
-
-                      if (!isValid) return
-                    }
-
-                    setActiveTab(activeTab === 'details' ? 'guests' : 'settings')
-                  }}
+                  onClick={() => goToTab(activeTab === 'details' ? 'guests' : 'settings')}
                   className="rounded-lg bg-indigo-600 px-6 py-3 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700"
                 >
                   Continue

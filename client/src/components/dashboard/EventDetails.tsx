@@ -37,6 +37,7 @@ import {
   createRegistration,
   fetchMyRegistration,
   fetchEventRegistrations,
+  formatEventEnd,
   updateRegistration,
 } from '@/lib/events'
 import {
@@ -47,6 +48,7 @@ import {
   inviteGuests,
   removeInvitation,
   resendInvitationEmail,
+  setGuestCheckedIn,
   type Invitation,
 } from '@/lib/invitations'
 import type { User } from '@/lib/auth'
@@ -69,6 +71,9 @@ interface EventDetailsProps {
     admissionPrice?: number
     rsvpEnabled?: boolean
     hostId?: string | null
+    /** The start and end as the API has them (ISO 8601), to show when the event ends. */
+    startsAt?: string
+    endsAt?: string | null
   }
   onEdit: () => void
   onBack: () => void
@@ -77,13 +82,6 @@ interface EventDetailsProps {
    * confirmation open and shows why (the messages of an `ApiError`).
    */
   onDelete?: () => Promise<void>
-  /**
-   * Which guests are checked in, by the id of their invitation, and since when. Check-ins are
-   * not saved on the server: the page that shows this one keeps them.
-   */
-  checkIns?: Record<string, string>
-  /** Checks a guest in or out. The button is left out when this is. */
-  onToggleCheckIn?: (invitationId: string) => void
   currentUser: User
   isHost: boolean
   /**
@@ -135,8 +133,6 @@ export default function EventDetails({
   onEdit,
   onBack,
   onDelete,
-  checkIns = {},
-  onToggleCheckIn,
   currentUser,
   isHost,
   tab,
@@ -156,6 +152,11 @@ export default function EventDetails({
   const [guestNotice, setGuestNotice] = useState('')
   const [guestError, setGuestError] = useState('')
   const [busyGuest, setBusyGuest] = useState<string | null>(null)
+  // The guests whose check-in is on its way to the server, by invitation id. Several can be at
+  // once: at the door the host does not wait for one guest before ticking off the next.
+  const [checkingIn, setCheckingIn] = useState<ReadonlySet<string>>(new Set())
+  // The guest the host is asked about before they are taken off the list.
+  const [removing, setRemoving] = useState<{ id: string; email: string; name: string } | null>(null)
   const [selectedAttendeeStatus, setSelectedAttendeeStatus] = useState<
     'All' | 'Accepted' | 'Pending' | 'Declined'
   >('All')
@@ -195,8 +196,14 @@ export default function EventDetails({
   const setActiveTab = (next: EventTab) => (onTabChange ?? setOwnTab)(next)
 
   const eventId = String(event.id)
-  // The server takes registrations only for an event that is not over (and only public ones).
-  const registrationOpen = event.status !== 'Past'
+  // An event that is over takes nothing more: no registrations, no new guests and no answers.
+  const ended = event.status === 'Past'
+  const registrationOpen = !ended
+  // When it ends, next to when it starts. Null for an event without an end time.
+  const endsAt =
+    event.startsAt && event.endsAt
+      ? formatEventEnd({ startsAt: event.startsAt, endsAt: event.endsAt })
+      : null
 
   // The host's own place on the guest list, which they take with "You are attending".
   const ownEmail = currentUser.email.toLowerCase()
@@ -211,15 +218,17 @@ export default function EventDetails({
     email: invitation.email,
     phone: invitation.phone,
     status: responseOf[invitation.status],
-    checkedInAt: checkIns[invitation.id] ?? null,
+    // Kept by the server, so it is still there after a reload and on the host's other devices.
+    checkedInAt: invitation.checkedInAt ?? null,
     token: invitation.token,
     hasAccount: invitation.userId !== null,
     avatarUrl: invitation.avatarUrl ?? null,
     // The host, who put themselves on the list.
     isYou: invitation.email === ownEmail,
     // Only worth saying while the guest can still answer: an email to a guest who has answered
-    // is not missed, and the made-up guests of the sample events were never emailed.
-    emailMissing: invitation.status === 'pending' && invitation.emailSentAt === null,
+    // is not missed, nor one to an event that is over, and the made-up guests of the sample
+    // events were never emailed.
+    emailMissing: !ended && invitation.status === 'pending' && invitation.emailSentAt === null,
   }))
   type Guest = (typeof attendees)[number]
 
@@ -431,9 +440,34 @@ export default function EventDetails({
     }
   }
 
-  // Uninvite a guest: their link stops working
-  const handleRemoveAttendee = async (guest: Guest) => {
-    if (busyGuest) return
+  // Check a guest in at the event, or out again. The server keeps it.
+  const handleToggleCheckIn = async (guest: Guest) => {
+    if (checkingIn.has(guest.id)) return
+    setCheckingIn((current) => new Set(current).add(guest.id))
+    try {
+      const updated = await setGuestCheckedIn(eventId, guest.id, !guest.checkedInAt)
+      setInvitations(
+        (current) => current?.map((item) => (item.id === updated.id ? updated : item)) ?? null,
+      )
+      setGuestError('')
+    } catch (error) {
+      reportGuestError(
+        error,
+        `Could not check ${guest.email} ${guest.checkedInAt ? 'out' : 'in'}. Check your connection and try again.`,
+      )
+    } finally {
+      setCheckingIn((current) => {
+        const rest = new Set(current)
+        rest.delete(guest.id)
+        return rest
+      })
+    }
+  }
+
+  // Uninvite a guest, once the host has confirmed it: their link stops working
+  const handleRemoveAttendee = async () => {
+    const guest = removing
+    if (!guest || busyGuest) return
     setBusyGuest(guest.id)
     try {
       await removeInvitation(eventId, guest.id)
@@ -444,6 +478,8 @@ export default function EventDetails({
       reportGuestError(error, 'Could not remove the guest. Check your connection and try again.')
     } finally {
       setBusyGuest(null)
+      // Closed either way: what became of it is said above the guest list.
+      setRemoving(null)
     }
   }
 
@@ -467,7 +503,9 @@ export default function EventDetails({
     let cancelled = false
 
     async function loadRegistrations() {
-      if (!event.rsvpEnabled || !takesRegistrations) {
+      // Also for an event that takes no new requests: the ones made before are still there,
+      // for the host to review and for a visitor to see what became of theirs.
+      if (!takesRegistrations) {
         setRegistrationLoading(false)
         return
       }
@@ -507,7 +545,7 @@ export default function EventDetails({
     return () => {
       cancelled = true
     }
-  }, [event.id, event.rsvpEnabled, isHost, takesRegistrations])
+  }, [event.id, isHost, takesRegistrations])
 
   useEffect(() => {
     if (isHost) return
@@ -680,7 +718,10 @@ export default function EventDetails({
 
                 <div>
                   <p className="text-xs font-semibold text-slate-400">Event Time</p>
-                  <p className="mt-1 text-sm font-bold text-slate-800">{event.time}</p>
+                  <p className="mt-1 text-sm font-bold text-slate-800">
+                    {event.time}
+                    {endsAt && ` – ${endsAt}`}
+                  </p>
                 </div>
               </div>
 
@@ -861,7 +902,7 @@ export default function EventDetails({
                   )}
 
                   {/* Registration, for a public event: not for a guest who is invited already. */}
-                  {event.rsvpEnabled && takesRegistrations && !myInvitation && (
+                  {takesRegistrations && !myInvitation && (
                     <div className="border-t border-slate-100 p-6 sm:p-8">
                       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
                         <div>
@@ -889,13 +930,17 @@ export default function EventDetails({
                                 <ClipboardList size={17} />
                                 This event has ended
                               </span>
+                            ) : !event.rsvpEnabled ? (
+                              <span className="inline-flex items-center gap-2 rounded-full bg-slate-100 px-4 py-2 text-sm font-semibold text-slate-600">
+                                <ClipboardList size={17} />
+                                Registration is closed
+                              </span>
                             ) : (
                               <Button
                                 onClick={() => {
                                   setRegistrationError('')
                                   setIsRegistrationOpen(true)
                                 }}
-                                disabled={!event.rsvpEnabled}
                               >
                                 Register for Event
                               </Button>
@@ -910,6 +955,15 @@ export default function EventDetails({
                           </div>
                         )}
                       </div>
+
+                      {/* Why nothing new comes in, on a tab that would otherwise look broken */}
+                      {isHost && !event.rsvpEnabled && (
+                        <p className="mt-4 rounded-lg bg-slate-100 px-4 py-3 text-sm text-slate-700">
+                          Guest Registration is switched off for this event, so no new requests come
+                          in. You can still review the ones below. To take requests again, switch it
+                          on under Edit Event, Settings.
+                        </p>
+                      )}
 
                       {registrationError && (
                         <p role="alert" className="mt-4 text-sm text-destructive">
@@ -1153,16 +1207,26 @@ export default function EventDetails({
                             </span>
                           </button>
 
+                          {/* Nobody is invited to an event that is over; the server refuses it too. */}
                           <button
                             type="button"
                             onClick={() => setIsInviteModalOpen(true)}
-                            className="flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700"
+                            disabled={ended}
+                            title={ended ? 'This event has ended' : undefined}
+                            className="flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
                           >
                             <UserPlus size={17} />
                             Invite guest
                           </button>
                         </div>
                       </div>
+
+                      {ended && (
+                        <p className="mb-5 rounded-lg bg-slate-100 px-4 py-3 text-sm text-slate-700">
+                          This event has ended: guests can no longer be invited, and the ones on the
+                          list can no longer answer.
+                        </p>
+                      )}
 
                       {guestNotice && (
                         <p
@@ -1359,11 +1423,13 @@ export default function EventDetails({
                                 </div>
 
                                 {/* Check-in Toggle Button */}
-                                {attendee.status === 'Accepted' && onToggleCheckIn && (
+                                {attendee.status === 'Accepted' && (
                                   <button
                                     type="button"
-                                    onClick={() => onToggleCheckIn(attendee.id)}
-                                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition ${
+                                    onClick={() => handleToggleCheckIn(attendee)}
+                                    disabled={checkingIn.has(attendee.id)}
+                                    aria-pressed={Boolean(attendee.checkedInAt)}
+                                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition disabled:opacity-60 ${
                                       attendee.checkedInAt
                                         ? 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200'
                                         : 'bg-indigo-600 text-white hover:bg-indigo-700'
@@ -1439,7 +1505,13 @@ export default function EventDetails({
                                 {/* Remove Attendee */}
                                 <button
                                   type="button"
-                                  onClick={() => handleRemoveAttendee(attendee)}
+                                  onClick={() =>
+                                    setRemoving({
+                                      id: attendee.id,
+                                      email: attendee.email,
+                                      name: `${attendee.firstName} ${attendee.lastName}`.trim(),
+                                    })
+                                  }
                                   disabled={busyGuest !== null}
                                   title="Remove attendee"
                                   aria-label={`Remove ${attendee.email}`}
@@ -1476,6 +1548,42 @@ export default function EventDetails({
             {activeTab === 'metrics' && isHost && (
               <EventMetrics event={event} attendees={attendees} />
             )}
+            {/* Remove confirmation. It cannot be closed while the guest is being removed. */}
+            <Dialog
+              open={removing !== null}
+              onOpenChange={(open) => {
+                if (!open && busyGuest === null) setRemoving(null)
+              }}
+            >
+              <DialogContent showCloseButton={false}>
+                <DialogHeader>
+                  <DialogTitle>Remove this guest?</DialogTitle>
+                  <DialogDescription>
+                    {removing?.name ? `${removing.name} (${removing.email})` : removing?.email} will
+                    be taken off the guest list, with their answer, and their invitation link will
+                    stop working. To have them back you would have to invite them again.
+                  </DialogDescription>
+                </DialogHeader>
+
+                <DialogFooter>
+                  <Button
+                    variant="outline"
+                    disabled={busyGuest !== null}
+                    onClick={() => setRemoving(null)}
+                  >
+                    Keep guest
+                  </Button>
+                  <Button
+                    variant="destructive"
+                    disabled={busyGuest !== null}
+                    onClick={handleRemoveAttendee}
+                  >
+                    {busyGuest !== null ? 'Removing...' : 'Remove guest'}
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+
             <InviteGuestDialog
               open={isInviteModalOpen}
               onOpenChange={setIsInviteModalOpen}

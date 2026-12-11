@@ -14,6 +14,7 @@ import {
   inviteGuests,
   removeInvitation,
   resendInvitationEmail,
+  setGuestCheckedIn,
   type Invitation,
 } from '@/lib/invitations'
 import EventDetails from './EventDetails'
@@ -32,6 +33,7 @@ vi.mock('@/lib/invitations', async (importOriginal) => ({
   inviteGuests: vi.fn(),
   removeInvitation: vi.fn(),
   resendInvitationEmail: vi.fn(),
+  setGuestCheckedIn: vi.fn(),
 }))
 
 const ada: User = {
@@ -68,6 +70,7 @@ const grace: Invitation = {
   respondedAt: '2026-11-26T07:08:57.482Z',
   userId: ada.id,
   emailSentAt: '2026-11-25T07:08:58.120Z',
+  checkedInAt: null,
   templateId: null,
   createdAt: '2026-11-25T07:08:57.482Z',
   updatedAt: '2026-11-26T07:08:57.482Z',
@@ -131,6 +134,7 @@ beforeEach(() => {
   vi.mocked(attendOwnEvent).mockReset()
   vi.mocked(removeInvitation).mockReset().mockResolvedValue()
   vi.mocked(resendInvitationEmail).mockReset()
+  vi.mocked(setGuestCheckedIn).mockReset()
   writeText.mockClear()
   vi.mocked(fetchEventRegistrations).mockClear()
   vi.mocked(fetchMyRegistration).mockClear()
@@ -462,51 +466,153 @@ describe('the guest list on the event page', () => {
     )
   })
 
-  it('uninvites a guest', async () => {
+  /** Presses Remove on a guest's card, which asks before it removes. */
+  const askToRemove = (email: string) => {
+    fireEvent.click(screen.getByRole('button', { name: `Remove ${email}` }))
+    return screen.getByRole('dialog', { name: 'Remove this guest?' })
+  }
+
+  it('asks before it uninvites a guest, and says who', async () => {
     renderDetails()
     await screen.findByText('Grace Hopper')
-    fireEvent.click(screen.getByRole('button', { name: 'Remove grace@example.com' }))
+    const dialog = askToRemove('grace@example.com')
+    expect(dialog.textContent).toContain('Grace Hopper (grace@example.com)')
+    // Nothing happens until the host says so.
+    expect(removeInvitation).not.toHaveBeenCalled()
 
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove guest' }))
     await waitFor(() => expect(screen.queryByText('Grace Hopper')).toBeNull())
     expect(removeInvitation).toHaveBeenCalledExactlyOnceWith(event.id, grace.id)
+    expect(screen.queryByRole('dialog', { name: 'Remove this guest?' })).toBeNull()
     expect(screen.getByText('2 Total')).toBeTruthy()
     expect(screen.getByRole('status').textContent).toBe('grace@example.com is no longer invited.')
+  })
+
+  it('keeps a guest the host decides not to remove after all', async () => {
+    renderDetails()
+    await screen.findByText('Grace Hopper')
+    const dialog = askToRemove('grace@example.com')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Keep guest' }))
+
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Remove this guest?' })).toBeNull(),
+    )
+    expect(removeInvitation).not.toHaveBeenCalled()
+    expect(screen.getByText('Grace Hopper')).toBeTruthy()
+    expect(screen.getByText('3 Total')).toBeTruthy()
+  })
+
+  it('names a guest without a name by their email when it asks', async () => {
+    renderDetails()
+    await screen.findByText('Grace Hopper')
+    expect(askToRemove('alan@example.com').textContent).toContain('alan@example.com will')
   })
 
   it('keeps the guest when they cannot be removed', async () => {
     vi.mocked(removeInvitation).mockRejectedValue(new TypeError('Failed to fetch'))
     renderDetails()
     await screen.findByText('Grace Hopper')
-    fireEvent.click(screen.getByRole('button', { name: 'Remove grace@example.com' }))
+    fireEvent.click(
+      within(askToRemove('grace@example.com')).getByRole('button', { name: 'Remove guest' }),
+    )
     expect((await screen.findByRole('alert')).textContent).toBe(
       'Could not remove the guest. Check your connection and try again.',
     )
     expect(screen.getByText('Grace Hopper')).toBeTruthy()
   })
 
-  it('checks in guests who accepted, as the page above it says', async () => {
-    const onToggleCheckIn = vi.fn()
-    const { rerender } = renderDetails({ onToggleCheckIn })
-    await screen.findByText('Grace Hopper')
-    expect(screen.getByText('0 of 1 attendees')).toBeTruthy()
-    // Only Grace accepted, so only she can be checked in.
-    fireEvent.click(screen.getByRole('button', { name: 'Check In' }))
-    expect(onToggleCheckIn).toHaveBeenCalledExactlyOnceWith(grace.id)
+  describe('checking guests in', () => {
+    const checkedIn: Invitation = { ...grace, checkedInAt: '2999-12-05T19:02:00.000Z' }
 
-    rerender(
-      <EventDetails
-        event={event}
-        onEdit={vi.fn()}
-        onBack={vi.fn()}
-        currentUser={ada}
-        isHost
-        onToggleCheckIn={onToggleCheckIn}
-        checkIns={{ [grace.id]: '2026-12-05T19:00:00.000Z' }}
-      />,
-    )
-    expect(screen.getByRole('button', { name: 'Checked In' })).toBeTruthy()
-    expect(screen.getByText('1 of 1 attendees')).toBeTruthy()
-    expect(screen.getByText('100%')).toBeTruthy()
+    it('checks in a guest who accepted, on the server, and counts them', async () => {
+      vi.mocked(setGuestCheckedIn).mockResolvedValue(checkedIn)
+      renderDetails()
+      await screen.findByText('Grace Hopper')
+      expect(screen.getByText('0 of 1 attendees')).toBeTruthy()
+      // Only Grace accepted, so only she can be checked in.
+      fireEvent.click(screen.getByRole('button', { name: 'Check In' }))
+
+      expect(await screen.findByRole('button', { name: 'Checked In' })).toBeTruthy()
+      expect(setGuestCheckedIn).toHaveBeenCalledExactlyOnceWith(event.id, grace.id, true)
+      expect(screen.getByText('1 of 1 attendees')).toBeTruthy()
+      expect(screen.getByText('100%')).toBeTruthy()
+    })
+
+    it('shows the check-ins the server has, so that a reload does not lose them', async () => {
+      vi.mocked(fetchEventInvitations).mockResolvedValue([checkedIn, alan, edsger])
+      renderDetails()
+      expect(await screen.findByRole('button', { name: 'Checked In' })).toBeTruthy()
+      expect(screen.getByText('1 of 1 attendees')).toBeTruthy()
+    })
+
+    it('checks a guest out again', async () => {
+      vi.mocked(fetchEventInvitations).mockResolvedValue([checkedIn, alan, edsger])
+      vi.mocked(setGuestCheckedIn).mockResolvedValue(grace)
+      renderDetails()
+      fireEvent.click(await screen.findByRole('button', { name: 'Checked In' }))
+
+      expect(await screen.findByRole('button', { name: 'Check In' })).toBeTruthy()
+      expect(setGuestCheckedIn).toHaveBeenCalledExactlyOnceWith(event.id, grace.id, false)
+      expect(screen.getByText('0 of 1 attendees')).toBeTruthy()
+    })
+
+    it('says why when the server refuses, and leaves the guest as they were', async () => {
+      vi.mocked(setGuestCheckedIn).mockRejectedValue(
+        new ApiError(409, ['Only a guest who accepted can be checked in']),
+      )
+      renderDetails()
+      await screen.findByText('Grace Hopper')
+      fireEvent.click(screen.getByRole('button', { name: 'Check In' }))
+
+      expect((await screen.findByRole('alert')).textContent).toBe(
+        'Only a guest who accepted can be checked in',
+      )
+      expect(screen.getByRole('button', { name: 'Check In' })).toBeTruthy()
+      expect(screen.getByText('0 of 1 attendees')).toBeTruthy()
+    })
+  })
+
+  describe('of an event that has ended', () => {
+    const over = { ...event, status: 'Past' }
+
+    it('takes no new guests', async () => {
+      renderDetails({ event: over })
+      await screen.findByText('Grace Hopper')
+      expect(screen.getByRole('button', { name: 'Invite guest' })).toHaveProperty('disabled', true)
+      expect(
+        screen.getByText(
+          'This event has ended: guests can no longer be invited, and the ones on the list can no longer answer.',
+        ),
+      ).toBeTruthy()
+    })
+
+    it('does not offer to email a guest who never got their invitation', async () => {
+      renderDetails({ event: over })
+      await screen.findByText('Grace Hopper')
+      expect(screen.queryByText('Email not sent')).toBeNull()
+      expect(screen.queryByRole('button', { name: /Send the invitation email/ })).toBeNull()
+    })
+
+    it('still lets the host check guests in and take them off the list', async () => {
+      renderDetails({ event: over })
+      await screen.findByText('Grace Hopper')
+      expect(screen.getByRole('button', { name: 'Check In' })).toHaveProperty('disabled', false)
+      expect(screen.getByRole('button', { name: 'Remove grace@example.com' })).toHaveProperty(
+        'disabled',
+        false,
+      )
+    })
+  })
+
+  it('shows when the event ends next to when it starts', () => {
+    renderDetails({
+      event: {
+        ...event,
+        startsAt: new Date(2999, 11, 5, 19, 0).toISOString(),
+        endsAt: new Date(2999, 11, 5, 23, 30).toISOString(),
+      },
+    })
+    expect(screen.getByText('7:00 PM – 11:30 PM')).toBeTruthy()
   })
 })
 
@@ -584,6 +690,44 @@ describe('registration requests', () => {
     expect(screen.getByRole('tab', { name: 'Attendees' }).getAttribute('aria-selected')).toBe(
       'true',
     )
+  })
+
+  describe('of a public event with Guest Registration switched off', () => {
+    const closed = { ...event, isPublic: true, status: 'Upcoming', rsvpEnabled: false }
+
+    it('still shows the host the requests made before, with why no new ones come in', async () => {
+      vi.mocked(fetchEventRegistrations).mockResolvedValueOnce([graceRequest])
+      renderAs({ event: closed, currentUser: ada, isHost: true })
+
+      // The tab the page opens on is not empty.
+      expect(screen.getByRole('tab', { name: 'Registrations' }).getAttribute('aria-selected')).toBe(
+        'true',
+      )
+      expect(await screen.findByText('grace@example.com')).toBeTruthy()
+      expect(screen.getByText(/Guest Registration is switched off for this event/)).toBeTruthy()
+      expect(screen.getByText('1 Registration')).toBeTruthy()
+      // And they can still be reviewed.
+      expect(screen.getByRole('button', { name: 'Accept' })).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Decline' })).toBeTruthy()
+    })
+
+    it('tells the host so when there are no requests either', async () => {
+      renderAs({ event: closed, currentUser: ada, isHost: true })
+      expect(await screen.findByText('No registrations yet')).toBeTruthy()
+      expect(screen.getByText(/Guest Registration is switched off for this event/)).toBeTruthy()
+    })
+
+    it('tells a visitor that registration is closed, instead of showing nothing', async () => {
+      renderAs({ event: closed })
+      expect(await screen.findByText('Registration is closed')).toBeTruthy()
+      expect(screen.queryByRole('button', { name: 'Register for Event' })).toBeNull()
+    })
+
+    it('still shows a visitor what became of the request they made before', async () => {
+      vi.mocked(fetchMyRegistration).mockResolvedValueOnce({ ...graceRequest, status: 'accepted' })
+      renderAs({ event: closed })
+      expect(await screen.findByText('Registration: accepted')).toBeTruthy()
+    })
   })
 
   it('tells a visitor that a past event has ended', async () => {

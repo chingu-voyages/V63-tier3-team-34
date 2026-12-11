@@ -3,6 +3,7 @@ import { requireAuth } from '../middleware/require-auth.js'
 import { eventIdParamsSchema } from '../schemas/events-schema.js'
 import {
   answerInvitationSchema,
+  checkInSchema,
   eventInvitationParamsSchema,
   invitationTokenParamsSchema,
   inviteGuestsSchema,
@@ -48,6 +49,15 @@ eventInvitationsRouter.delete('/:invitationId', async (req, res) => {
   const { id, invitationId } = eventInvitationParamsSchema.parse(req.params)
   await invitationsService.removeInvitation(id, invitationId, req.user!.id)
   res.status(204).end()
+})
+
+// The host checks a guest in at the event, or out again.
+eventInvitationsRouter.patch('/:invitationId', async (req, res) => {
+  const { id, invitationId } = eventInvitationParamsSchema.parse(req.params)
+  const { checkedIn } = checkInSchema.parse(req.body)
+  res.json({
+    invitation: await invitationsService.setCheckedIn(id, invitationId, req.user!.id, checkedIn),
+  })
 })
 
 // Emails the guest their invitation again, for when the first email did not go out or got lost.

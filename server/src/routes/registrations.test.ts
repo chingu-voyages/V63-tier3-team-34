@@ -98,6 +98,7 @@ const graceInvitation: Invitation = {
   respondedAt: null,
   userId: grace.id,
   emailSentAt: null,
+  checkedInAt: null,
   templateId: null,
   createdAt: new Date('2026-11-20T00:00:00Z'),
   updatedAt: new Date('2026-11-20T00:00:00Z'),
@@ -239,6 +240,29 @@ describe('POST /api/events/:id/registrations', () => {
   it('answers 404 for an event that does not exist', async () => {
     vi.mocked(findEventById).mockResolvedValue(undefined)
     expect((await register()).status).toBe(404)
+  })
+})
+
+describe('GET /api/events/:id/registrations/me', () => {
+  const mine = () => request(app).get(`${registrationsUrl}/me`).set('Cookie', sessionCookie)
+
+  it("returns the signed-in user's registration", async () => {
+    vi.mocked(findRegistrationByEventAndUser).mockResolvedValue(registration)
+    const res = await mine()
+    expect(res.status).toBe(200)
+    expect(res.body).toMatchObject({ id: registration.id, status: 'open' })
+    expect(findRegistrationByEventAndUser).toHaveBeenCalledWith(event.id, grace.id)
+  })
+
+  it('answers null, as JSON, for a user who has not registered', async () => {
+    const res = await mine()
+    expect(res.status).toBe(200)
+    expect(res.text).toBe('null')
+  })
+
+  it('answers 404 for an event that does not exist', async () => {
+    vi.mocked(findEventById).mockResolvedValue(undefined)
+    expect((await mine()).status).toBe(404)
   })
 })
 

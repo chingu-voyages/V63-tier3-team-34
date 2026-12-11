@@ -9,6 +9,7 @@ import {
   inviteGuests,
   removeInvitation,
   resendInvitationEmail,
+  setGuestCheckedIn,
   type Invitation,
 } from './invitations'
 
@@ -26,6 +27,7 @@ const invitation: Invitation = {
   respondedAt: null,
   userId: null,
   emailSentAt: '2026-11-25T07:08:58.120Z',
+  checkedInAt: null,
   templateId: null,
   createdAt: '2026-11-25T07:08:57.482Z',
   updatedAt: '2026-11-25T07:08:58.120Z',
@@ -135,6 +137,30 @@ describe('attendOwnEvent', () => {
   it('rejects with the reason when the event is full', async () => {
     stub(() => Response.json({ error: 'This event is full' }, { status: 409 }))
     await expect(attendOwnEvent(eventId)).rejects.toThrow('This event is full')
+  })
+})
+
+describe('setGuestCheckedIn', () => {
+  it('checks the guest in, or out, and returns the invitation as the server keeps it', async () => {
+    const checkedIn = { ...invitation, checkedInAt: '2026-12-05T19:02:00.000Z' }
+    const fetchMock = stub(() => Response.json({ invitation: checkedIn }))
+    expect(await setGuestCheckedIn(eventId, invitation.id, true)).toEqual(checkedIn)
+    const [url, init] = fetchMock.mock.calls[0]!
+    expect(url).toBe(`/api/events/${eventId}/invitations/${invitation.id}`)
+    expect(init).toMatchObject({ ...json, method: 'PATCH' })
+    expect(bodyOf(init)).toEqual({ checkedIn: true })
+
+    await setGuestCheckedIn(eventId, invitation.id, false)
+    expect(bodyOf(fetchMock.mock.calls[1]![1])).toEqual({ checkedIn: false })
+  })
+
+  it('rejects with the reason for a guest who has not accepted', async () => {
+    stub(() =>
+      Response.json({ error: 'Only a guest who accepted can be checked in' }, { status: 409 }),
+    )
+    await expect(setGuestCheckedIn(eventId, invitation.id, true)).rejects.toThrow(
+      'Only a guest who accepted can be checked in',
+    )
   })
 })
 

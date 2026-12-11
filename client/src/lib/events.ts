@@ -235,6 +235,21 @@ export function eventStatus(event: Pick<ApiEvent, 'startsAt' | 'endsAt'>, now: D
   return now < end ? 'Ongoing' : 'Past'
 }
 
+/**
+ * When an event ends, as it is shown next to its start: only the time when it ends on the day
+ * it starts ("10:30 PM"), with the date otherwise ("Dec 06, 2026, 2:00 AM"). `null` for an event
+ * without an end time. In the viewer's own timezone, like the start.
+ */
+export function formatEventEnd(event: Pick<ApiEvent, 'startsAt' | 'endsAt'>): string | null {
+  if (!event.endsAt) return null
+  const start = new Date(event.startsAt)
+  const end = new Date(event.endsAt)
+  const time = end.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+  if (start.toDateString() === end.toDateString()) return time
+  const date = end.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' })
+  return `${date}, ${time}`
+}
+
 /** Turns an event from the API into the shape the dashboard components display. */
 export function toDashboardEvent(event: ApiEvent, now = new Date()): Event {
   const start = new Date(event.startsAt)

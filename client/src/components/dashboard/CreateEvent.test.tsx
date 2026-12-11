@@ -38,7 +38,12 @@ const png = new File(['image bytes'], 'gala.png', { type: 'image/png' })
 const createObjectURL = vi.fn(() => 'blob:preview')
 const revokeObjectURL = vi.fn()
 
+// Two weeks before the event of these tests. A new event cannot start in the past, so the clock
+// is held where its date is still to come. Only `Date` is faked; timers run as usual.
+const NOW = new Date(2026, 10, 20, 12, 0)
+
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: NOW })
   vi.mocked(uploadEventImage).mockReset().mockResolvedValue(uploadedImage)
   vi.mocked(loadDraftImage).mockReset().mockResolvedValue(null)
   createObjectURL.mockClear()
@@ -47,6 +52,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   Reflect.deleteProperty(URL, 'createObjectURL')
   Reflect.deleteProperty(URL, 'revokeObjectURL')
 })
@@ -499,5 +505,236 @@ describe('the guests of a new event', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
     expect(onSave.mock.calls[0]![0]).not.toHaveProperty('invitedGuests')
+  })
+})
+
+describe('what the event form asks for', () => {
+  const type = (element: Element, value: string) => fireEvent.change(element, { target: { value } })
+  const value = (label: RegExp) => (screen.getByLabelText(label) as HTMLInputElement).value
+  const problem = async () => (await screen.findByRole('alert')).textContent
+
+  /** A new event, as a visitor: the form without the host's email templates. */
+  function renderEmpty() {
+    const onSave = vi.fn(async (_event: EventData, _image: File | null) => {})
+    render(<CreateEvent signedOut onSave={onSave} onCancel={vi.fn()} />)
+    return { onSave }
+  }
+  const fillStart = (date = '2999-03-04', time = '18:30') => {
+    type(screen.getByPlaceholderText('Enter event title'), 'Launch Party')
+    type(screen.getByLabelText(/Start Date/), date)
+    type(screen.getByLabelText(/Start Time/), time)
+  }
+  const next = () => fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+
+  it('needs only a title and a start: location, capacity and price can stay empty', async () => {
+    const { onSave } = renderEmpty()
+    fillStart()
+    next()
+    // Nothing typed on this step either: an event without a limit, and free.
+    next()
+    fireEvent.click(screen.getByRole('button', { name: 'Save Event' }))
+
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
+    expect(onSave.mock.calls[0]![0]).toMatchObject({
+      title: 'Launch Party',
+      location: '',
+      maxGuests: null,
+      admissionPrice: null,
+      endDate: '',
+      endTime: '',
+    })
+  })
+
+  it('says which fields are optional, and marks the others', () => {
+    renderEmpty()
+    for (const label of [/Event Title \*/, /Start Date \*/, /Start Time \*/]) {
+      expect(screen.getByLabelText(label)).toHaveProperty('required', true)
+    }
+    for (const label of [
+      /End Date \(optional\)/,
+      /End Time \(optional\)/,
+      /Event Location \(optional\)/,
+    ]) {
+      expect(screen.getByLabelText(label)).toHaveProperty('required', false)
+    }
+    fillStart()
+    next()
+    for (const label of [/Maximum Guest Capacity \(optional\)/, /Admission Price \(optional\)/]) {
+      expect(screen.getByLabelText(label)).toHaveProperty('required', false)
+    }
+    expect(screen.getByText('Leave empty for no limit.')).toBeTruthy()
+  })
+
+  it('checks the form from the tabs at the top as it does from Continue', () => {
+    renderEmpty()
+    // Nothing is filled in: the later steps stay closed.
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    expect(screen.queryByRole('checkbox')).toBeNull()
+    expect(screen.getByPlaceholderText('Enter event title')).toBeTruthy()
+
+    fillStart()
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    expect(screen.getAllByRole('checkbox')).toHaveLength(2)
+    // Back is always possible.
+    fireEvent.click(screen.getByRole('button', { name: 'Event Details' }))
+    expect(screen.getByPlaceholderText('Enter event title')).toBeTruthy()
+  })
+
+  describe('about the start', () => {
+    it('offers no day before today', () => {
+      renderEmpty()
+      expect(screen.getByLabelText(/Start Date/)).toHaveProperty('min', '2026-11-20')
+    })
+
+    it('does not let a new event start earlier today than now', async () => {
+      const { onSave } = renderEmpty()
+      fillStart('2026-11-20', '09:00')
+      next()
+      expect(await problem()).toBe(
+        'The event cannot start in the past. Choose a later date or time.',
+      )
+      // Still on the first step, and the message goes once the start is changed.
+      type(screen.getByLabelText(/Start Time/), '15:00')
+      expect(screen.queryByRole('alert')).toBeNull()
+      next()
+      expect(screen.getByPlaceholderText('e.g. 50')).toBeTruthy()
+      expect(onSave).not.toHaveBeenCalled()
+    })
+
+    it('does not save a draft whose day has passed, and shows where to change it', async () => {
+      const onSave = vi.fn(async (_event: EventData, _image: File | null) => {})
+      render(
+        <CreateEvent
+          signedOut
+          draft={{ event: { ...event, id: undefined, date: '2026-11-19' }, image: 'none' }}
+          onSave={onSave}
+          onCancel={vi.fn()}
+        />,
+      )
+      // A draft opens on the last step; the date is on the first.
+      fireEvent.click(screen.getByRole('button', { name: 'Save Event' }))
+      expect(await problem()).toBe(
+        'The event cannot start in the past. Choose a later date or time.',
+      )
+      expect(value(/Start Date/)).toBe('2026-11-19')
+      expect(onSave).not.toHaveBeenCalled()
+    })
+
+    it('still saves an event that has started, as long as its start is left alone', async () => {
+      const started = { ...event, date: '2026-11-01', time: '19:00' }
+      const { onSave } = renderForm(started)
+      // The day it has stays on offer.
+      expect(screen.getByLabelText(/Start Date/)).toHaveProperty('min', '2026-11-01')
+      type(screen.getByPlaceholderText('Enter event title'), 'Winter Gala')
+      save()
+      await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
+      expect(onSave.mock.calls[0]![0]).toMatchObject({ title: 'Winter Gala', date: '2026-11-01' })
+    })
+
+    it('does not move an event that has started to another moment in the past', async () => {
+      const { onSave } = renderForm({ ...event, date: '2026-11-01', time: '19:00' })
+      type(screen.getByLabelText(/Start Time/), '20:00')
+      next()
+      expect(await problem()).toBe(
+        'The event cannot start in the past. Choose a later date or time.',
+      )
+      expect(onSave).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('about the end', () => {
+    it('saves the end the host gives', async () => {
+      const { onSave } = renderEmpty()
+      fillStart()
+      type(screen.getByLabelText(/End Date/), '2999-03-05')
+      type(screen.getByLabelText(/End Time/), '01:00')
+      next()
+      next()
+      fireEvent.click(screen.getByRole('button', { name: 'Save Event' }))
+      await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
+      expect(onSave.mock.calls[0]![0]).toMatchObject({
+        date: '2999-03-04',
+        time: '18:30',
+        endDate: '2999-03-05',
+        endTime: '01:00',
+      })
+    })
+
+    it('shows the end an event already has', () => {
+      renderForm({ ...event, endDate: '2026-12-05', endTime: '23:00' })
+      expect(value(/End Date/)).toBe('2026-12-05')
+      expect(value(/End Time/)).toBe('23:00')
+    })
+
+    it('does not let the event end before it starts', async () => {
+      renderEmpty()
+      fillStart()
+      // On the day it starts, an hour and a half too early.
+      type(screen.getByLabelText(/End Time/), '17:00')
+      next()
+      expect(await problem()).toBe('The event has to end after it starts.')
+
+      type(screen.getByLabelText(/End Time/), '22:00')
+      next()
+      expect(screen.getByPlaceholderText('e.g. 50')).toBeTruthy()
+    })
+
+    it('asks for the time of an end that only has a day', async () => {
+      renderEmpty()
+      fillStart()
+      type(screen.getByLabelText(/End Date/), '2999-03-05')
+      next()
+      expect(await problem()).toBe('Choose the time the event ends, or clear its end date.')
+    })
+
+    it('moves with the start, so that the event keeps its length', () => {
+      renderForm({ ...event, endDate: '2026-12-05', endTime: '23:00' })
+      type(screen.getByLabelText(/Start Date/), '2026-12-06')
+      expect(value(/End Date/)).toBe('2026-12-06')
+      expect(value(/End Time/)).toBe('23:00')
+      // No earlier end is on offer than the day the event starts.
+      expect(screen.getByLabelText(/End Date/)).toHaveProperty('min', '2026-12-06')
+    })
+  })
+
+  describe('about capacity and price', () => {
+    const draftWith = (numbers: Partial<EventData>) => {
+      const onSave = vi.fn(async (_event: EventData, _image: File | null) => {})
+      render(
+        <CreateEvent
+          signedOut
+          draft={{ event: { ...event, id: undefined, ...numbers }, image: 'none' }}
+          onSave={onSave}
+          onCancel={vi.fn()}
+        />,
+      )
+      // The numbers are a step back from where a draft opens, out of the browser's sight.
+      fireEvent.click(screen.getByRole('button', { name: 'Save Event' }))
+      return { onSave }
+    }
+
+    it('refuses a capacity that is not a whole number of guests', async () => {
+      const { onSave } = draftWith({ maxGuests: 2.5 })
+      expect(await problem()).toBe(
+        'The guest capacity has to be a whole number of 1 or more. Leave it empty for no limit.',
+      )
+      // On the step with the field, to put it right.
+      expect(value(/Maximum Guest Capacity/)).toBe('2.5')
+      expect(onSave).not.toHaveBeenCalled()
+    })
+
+    it('refuses a price with more than two decimals', async () => {
+      const { onSave } = draftWith({ admissionPrice: 9.999 })
+      expect(await problem()).toBe(
+        'The admission price has to be 0 or more, with at most two decimals. Leave it empty for a free event.',
+      )
+      expect(onSave).not.toHaveBeenCalled()
+    })
+
+    it('takes a free event and one without a limit', async () => {
+      const { onSave } = draftWith({ maxGuests: null, admissionPrice: 0 })
+      await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
+      expect(onSave.mock.calls[0]![0]).toMatchObject({ maxGuests: null, admissionPrice: 0 })
+    })
   })
 })

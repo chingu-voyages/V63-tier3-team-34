@@ -1,5 +1,5 @@
 import request from 'supertest'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Event, User } from '../db/schema.js'
 
 vi.mock('../db/events-repo.js', () => ({
@@ -14,6 +14,7 @@ vi.mock('../db/events-repo.js', () => ({
   findEventByShareToken: vi.fn(),
   updateEvent: vi.fn(),
   deleteEvent: vi.fn(),
+  OPEN_ENDED_EVENT_HOURS: 24,
 }))
 
 vi.mock('../db/sessions-repo.js', () => ({
@@ -85,7 +86,12 @@ const sample: Event = {
   updatedAt: new Date('2026-11-12T00:00:00Z'),
 }
 
+// A day before the events of these tests: an event cannot be created in the past, so the clock
+// is held where their dates are still to come. Only `Date` is faked; timers run as usual.
+const NOW = new Date('2026-11-30T12:00:00Z')
+
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: NOW })
   vi.mocked(createEvent).mockReset()
   vi.mocked(findEventById).mockReset()
   vi.mocked(findEventsPageByHostId).mockReset().mockResolvedValue({ events: [], total: 0 })
@@ -106,6 +112,10 @@ beforeEach(() => {
   vi.mocked(imageStorage.remove).mockReset().mockResolvedValue()
   // Any request that carries a session cookie is treated as the host being logged in.
   vi.mocked(findUserBySessionId).mockReset().mockResolvedValue(host)
+})
+
+afterEach(() => {
+  vi.useRealTimers()
 })
 
 const sessionCookie = 'session=test-token'
@@ -343,6 +353,16 @@ describe('POST /api/events', () => {
     const res = await postEvent()
     expect(res.status).toBe(400)
     expect(res.body.details).toEqual(['Request body must be a JSON object'])
+  })
+
+  it('rejects an event that starts in the past', async () => {
+    const res = await postEvent().send({ title: 'Kickoff', startsAt: '2026-11-30T11:59:00Z' })
+    expect(res.status).toBe(400)
+    expect(res.body).toEqual({
+      error: 'Validation failed',
+      details: ['startsAt must be in the future'],
+    })
+    expect(createEvent).not.toHaveBeenCalled()
   })
 
   it('rejects endsAt before startsAt', async () => {
@@ -748,6 +768,30 @@ describe('PATCH /api/events/:id', () => {
     expect(res.status).toBe(400)
     expect(res.body.details).toContain('endsAt must be after startsAt')
     expect(updateEvent).not.toHaveBeenCalled()
+  })
+
+  it('rejects a startsAt that is moved into the past', async () => {
+    vi.mocked(findEventById).mockResolvedValue(sample)
+    const res = await request(app)
+      .patch(`/api/events/${sample.id}`)
+      .set('Cookie', sessionCookie)
+      .send({ startsAt: '2026-11-29T18:00:00Z' })
+    expect(res.status).toBe(400)
+    expect(res.body.details).toEqual(['startsAt must be in the future'])
+    expect(updateEvent).not.toHaveBeenCalled()
+  })
+
+  it('still changes an event that has started, when its start stays where it is', async () => {
+    const started = { ...sample, startsAt: new Date('2026-11-29T18:00:00Z') }
+    vi.mocked(findEventById).mockResolvedValue(started)
+    vi.mocked(updateEvent).mockResolvedValue({ ...started, title: 'Kickoff, day two' })
+    const res = await request(app)
+      .patch(`/api/events/${sample.id}`)
+      .set('Cookie', sessionCookie)
+      // The edit form sends every field, the start it already has among them.
+      .send({ title: 'Kickoff, day two', startsAt: '2026-11-29T18:00:00.000Z' })
+    expect(res.status).toBe(200)
+    expect(updateEvent).toHaveBeenCalledOnce()
   })
 
   it('returns 404 for an unknown id', async () => {

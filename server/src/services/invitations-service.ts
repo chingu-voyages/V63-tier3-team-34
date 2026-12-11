@@ -110,6 +110,8 @@ export async function inviteGuests(
   { guests, timeZone, templateId }: InviteGuestsInput,
 ): Promise<{ invitations: GuestListInvitation[]; alreadyInvited: string[] }> {
   const event = await eventsService.getEventForHost(eventId, host.id)
+  // Nobody is invited to an event that is over: there is nothing left to come to.
+  if (eventsService.hasEnded(event)) throw eventsService.eventEnded()
   // Both are lower-cased. Nothing is invited when the host is on the list: the client leaves
   // them out, so this is a request that went wrong.
   if (guests.some((guest) => guest.email === host.email)) {
@@ -144,6 +146,7 @@ export async function sendInvitationEmail(
   if (invitation.status !== 'pending') {
     throw new HttpError(409, 'This guest has already answered')
   }
+  if (eventsService.hasEnded(event)) throw eventsService.eventEnded()
   if (!mailConfigured) {
     logLink(invitation)
     throw new HttpError(503, 'This server is not set up to send emails')
@@ -221,6 +224,40 @@ export async function getMyInvitation(eventId: string, userId: string): Promise<
   return (await invitationsRepo.findInvitationByEventAndUser(eventId, userId)) ?? null
 }
 
+/**
+ * The host checks a guest in at the event, or out again. Only a guest who accepted can be
+ * checked in. Checking in a guest who already is keeps the time they have.
+ */
+export async function setCheckedIn(
+  eventId: string,
+  invitationId: string,
+  userId: string,
+  checkedIn: boolean,
+): Promise<GuestListInvitation> {
+  await eventsService.getEventForHost(eventId, userId)
+  const invitation = await invitationsRepo.findInvitationById(eventId, invitationId)
+  if (!invitation) throw invitationNotFound()
+
+  const notAccepted = (): HttpError =>
+    new HttpError(409, 'Only a guest who accepted can be checked in')
+  if (checkedIn && invitation.status !== 'accepted') throw notAccepted()
+  // Already as asked: nothing to change, and a check-in keeps its time.
+  if (checkedIn === (invitation.checkedInAt !== null)) return (await withAvatars([invitation]))[0]!
+
+  const updated = await invitationsRepo.setInvitationCheckedIn(
+    eventId,
+    invitationId,
+    checkedIn ? new Date() : null,
+  )
+  if (!updated) {
+    // Changed since the read above: uninvited, or the guest took their yes back.
+    throw (await invitationsRepo.findInvitationById(eventId, invitationId))
+      ? notAccepted()
+      : invitationNotFound()
+  }
+  return (await withAvatars([updated]))[0]!
+}
+
 export async function removeInvitation(
   eventId: string,
   invitationId: string,
@@ -238,8 +275,9 @@ export async function getInvitationByToken(token: string): Promise<InvitationWit
 }
 
 /**
- * A guest accepts or declines. They can change their answer as often as they like. Being signed
- * in makes no difference: the answer is that of the invited guest, whoever sends it.
+ * A guest accepts or declines. They can change their answer as often as they like, until the
+ * event is over: after that every answer is refused, a first one as much as a changed one.
+ * Being signed in makes no difference: the answer is that of the invited guest, whoever sends it.
  */
 export async function answerInvitation(
   token: string,
@@ -248,6 +286,7 @@ export async function answerInvitation(
   const answered = await invitationsRepo.answerInvitationByToken(
     token,
     ({ invitation, event, otherAcceptedCount }) => {
+      if (eventsService.hasEnded(event)) throw eventsService.eventEnded()
       if (!event.rsvpEnabled) {
         throw new HttpError(409, 'This event is not taking responses')
       }
@@ -256,7 +295,13 @@ export async function answerInvitation(
       if (needsSpot && event.maxGuests !== null && otherAcceptedCount >= event.maxGuests) {
         throw new HttpError(409, 'This event is full')
       }
-      return { status, respondedAt: new Date(), ...details }
+      return {
+        status,
+        respondedAt: new Date(),
+        ...details,
+        // A guest who is not coming after all is not checked in either.
+        ...(status === 'accepted' ? {} : { checkedInAt: null }),
+      }
     },
   )
   if (!answered) throw invitationNotFound()

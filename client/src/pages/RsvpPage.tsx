@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useAuth, type User } from '@/lib/auth'
-import { ApiError } from '@/lib/events'
+import { ApiError, eventStatus, formatEventEnd } from '@/lib/events'
 import {
   answerInvitation,
   fetchInvitation,
@@ -157,6 +157,12 @@ function Invitation({
   const chosen = useRef<InvitationAnswer['status']>('accepted')
 
   const start = new Date(event.startsAt)
+  const endsAt = formatEventEnd(event)
+  // An event that is over takes no answers any more, a first one as little as a changed one.
+  // Worked out when the page is shown; the server decides for good when an answer is sent.
+  const [ended] = useState(() => eventStatus(event, new Date()) === 'Past')
+  // Why the buttons are off, when they are.
+  const closed = ended || !event.rsvpEnabled
   const answered = invitation.status !== 'pending'
   const going = invitation.status === 'accepted'
   const showForm = !answered || editing
@@ -243,6 +249,7 @@ function Invitation({
             <li className="flex items-center gap-2">
               <Clock className="size-4 shrink-0 text-muted-foreground" />
               {start.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}
+              {endsAt && ` – ${endsAt}`}
             </li>
             {event.location && (
               <li className="flex items-center gap-2">
@@ -316,9 +323,11 @@ function Invitation({
               Invited as <span className="font-medium text-foreground">{invitation.email}</span>
             </p>
 
-            {!event.rsvpEnabled && (
+            {closed && (
               <p className="rounded-lg bg-slate-100 px-4 py-3 text-sm text-slate-700">
-                The host is not taking answers for this event at the moment.
+                {ended
+                  ? 'This event has ended, so it can no longer be answered.'
+                  : 'The host is not taking answers for this event at the moment.'}
               </p>
             )}
 
@@ -328,7 +337,7 @@ function Invitation({
               <Button
                 type="submit"
                 variant="success"
-                disabled={sending || !event.rsvpEnabled}
+                disabled={sending || closed}
                 onClick={() => (chosen.current = 'accepted')}
               >
                 <CheckCircle2 />
@@ -337,7 +346,7 @@ function Invitation({
               <Button
                 type="submit"
                 variant="outline"
-                disabled={sending || !event.rsvpEnabled}
+                disabled={sending || closed}
                 onClick={() => (chosen.current = 'declined')}
               >
                 <XCircle />
@@ -404,7 +413,11 @@ function Invitation({
               <dd className="font-medium break-all">{invitation.email}</dd>
             </dl>
 
-            {event.rsvpEnabled ? (
+            {ended ? (
+              <p className="text-sm text-slate-600">
+                This event has ended, so your answer can no longer be changed.
+              </p>
+            ) : event.rsvpEnabled ? (
               <Button
                 type="button"
                 variant="outline"
