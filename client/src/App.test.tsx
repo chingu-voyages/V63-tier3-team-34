@@ -588,6 +588,7 @@ describe('App', () => {
     })
 
     fireEvent.click(within(saved).getByRole('button', { name: 'Continue' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Attendees' }))
     expect(await screen.findByText('2 Total')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Remove grace@example.com' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Remove alan@example.com' })).toBeTruthy()
@@ -657,6 +658,7 @@ describe('App', () => {
       ),
     ).toBeTruthy()
     fireEvent.click(within(saved).getByRole('button', { name: 'Continue' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Attendees' }))
     expect(await screen.findByText('Email not sent')).toBeTruthy()
   })
 

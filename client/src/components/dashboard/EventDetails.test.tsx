@@ -89,7 +89,7 @@ const edsger: Invitation = {
 }
 
 function renderDetails(props: Partial<React.ComponentProps<typeof EventDetails>> = {}) {
-  return render(
+  const view = render(
     <EventDetails
       event={event}
       onEdit={vi.fn()}
@@ -99,6 +99,10 @@ function renderDetails(props: Partial<React.ComponentProps<typeof EventDetails>>
       {...props}
     />,
   )
+  // The guest list is on the second of the host's tabs; the page opens on the registrations.
+  const attendeesTab = screen.queryByRole('tab', { name: 'Attendees' })
+  if (attendeesTab) fireEvent.click(attendeesTab)
+  return view
 }
 
 /** The card of one guest in the list, found by their email. */
