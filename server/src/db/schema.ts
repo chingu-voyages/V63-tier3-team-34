@@ -27,6 +27,9 @@ export const users = pgTable('users', {
   // '' when the provider only knows a single name (common on GitHub).
   lastName: text('last_name').notNull().default(''),
   avatarUrl: text('avatar_url'),
+  // Whether the user has been given their first email template (db/email-templates-repo.ts).
+  // It happens once: a user who deletes that template is not given it again.
+  defaultTemplateGiven: boolean('default_template_given').notNull().default(false),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true })
     .notNull()

@@ -1,6 +1,6 @@
 import { and, asc, count, eq } from 'drizzle-orm'
 import { db } from './index.js'
-import { emailTemplates, type EmailTemplate } from './schema.js'
+import { emailTemplates, users, type EmailTemplate } from './schema.js'
 
 export type EmailTemplateFields = Pick<EmailTemplate, 'name' | 'subject' | 'body'>
 
@@ -43,6 +43,36 @@ export async function createEmailTemplate(
     .values({ ...fields, userId })
     .returning()
   return created!
+}
+
+/**
+ * Gives a user their first template, once: the first call for a user creates it and every
+ * later one does nothing, also after the user deleted it. A user who already has templates of
+ * their own is not given another. True when the template was created.
+ */
+export async function giveFirstEmailTemplate(
+  userId: string,
+  fields: EmailTemplateFields,
+): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    // Only one of two requests that arrive together gets the row back, and goes on.
+    const [claimed] = await tx
+      .update(users)
+      .set({ defaultTemplateGiven: true })
+      .where(and(eq(users.id, userId), eq(users.defaultTemplateGiven, false)))
+      .returning({ id: users.id })
+    if (!claimed) return false
+
+    const [own] = await tx
+      .select({ id: emailTemplates.id })
+      .from(emailTemplates)
+      .where(eq(emailTemplates.userId, userId))
+      .limit(1)
+    if (own) return false
+
+    await tx.insert(emailTemplates).values({ ...fields, userId })
+    return true
+  })
 }
 
 /** Changes the given fields. Undefined when the host has no template with that id. */

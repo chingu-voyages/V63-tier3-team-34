@@ -18,7 +18,7 @@ export const emailTemplatesRouter = Router()
 emailTemplatesRouter.use(requireAuth)
 
 emailTemplatesRouter.get('/', async (req, res) => {
-  res.json(await emailTemplatesService.listEmailTemplates(req.user!.id))
+  res.json(await emailTemplatesService.listEmailTemplates(req.user!))
 })
 
 emailTemplatesRouter.post('/', async (req, res) => {

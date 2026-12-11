@@ -7,6 +7,7 @@ vi.mock('../db/email-templates-repo.js', () => ({
   findEmailTemplates: vi.fn(),
   countEmailTemplates: vi.fn(),
   findEmailTemplate: vi.fn(),
+  giveFirstEmailTemplate: vi.fn(),
   createEmailTemplate: vi.fn(),
   updateEmailTemplate: vi.fn(),
   deleteEmailTemplate: vi.fn(),
@@ -26,6 +27,7 @@ vi.mock('../db/sessions-repo.js', () => ({
 const {
   findEmailTemplates,
   countEmailTemplates,
+  giveFirstEmailTemplate,
   createEmailTemplate,
   updateEmailTemplate,
   deleteEmailTemplate,
@@ -42,6 +44,7 @@ const host: User = {
   firstName: 'Ada',
   lastName: 'Lovelace',
   avatarUrl: null,
+  defaultTemplateGiven: false,
   createdAt: new Date('2026-11-01T00:00:00Z'),
   updatedAt: new Date('2026-11-01T00:00:00Z'),
 }
@@ -72,6 +75,7 @@ const sessionCookie = 'session=test-token'
 beforeEach(() => {
   vi.mocked(findEmailTemplates).mockReset().mockResolvedValue([])
   vi.mocked(countEmailTemplates).mockReset().mockResolvedValue(0)
+  vi.mocked(giveFirstEmailTemplate).mockReset().mockResolvedValue(true)
   vi.mocked(createEmailTemplate)
     .mockReset()
     .mockImplementation(async (userId, fields) => ({ ...friends, ...fields, userId }))
@@ -116,6 +120,25 @@ describe('GET /api/email-templates', () => {
       maxTemplates: 20,
       aiEnabled: true,
     })
+  })
+
+  it('gives a host who asks for the first time a template to start with', async () => {
+    await request(app).get(url).set('Cookie', sessionCookie)
+    expect(giveFirstEmailTemplate).toHaveBeenCalledExactlyOnceWith(host.id, {
+      name: 'Default invitation',
+      ...DEFAULT_INVITATION_TEMPLATE,
+    })
+    // Given before the list is read, so that it is in the answer.
+    expect(vi.mocked(giveFirstEmailTemplate).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(findEmailTemplates).mock.invocationCallOrder[0]!,
+    )
+  })
+
+  it('gives it once: not to a host who was given it before, even if they have none now', async () => {
+    vi.mocked(findUserBySessionId).mockResolvedValue({ ...host, defaultTemplateGiven: true })
+    const res = await request(app).get(url).set('Cookie', sessionCookie)
+    expect(giveFirstEmailTemplate).not.toHaveBeenCalled()
+    expect(res.body.templates).toEqual([])
   })
 
   it('says when the server cannot write with AI', async () => {
