@@ -1,6 +1,8 @@
+import { sql } from 'drizzle-orm'
 import { randomBytes } from 'node:crypto'
 import {
   boolean,
+  check,
   integer,
   numeric,
   pgTable,
@@ -74,6 +76,16 @@ export const events = pgTable('events', {
   imageUrl: text('image_url'),
   maxGuests: integer('max_guests'),
   admissionPrice: numeric('admission_price', { precision: 10, scale: 2, mode: 'number' }),
+  actualRevenue: numeric('actual_revenue', {
+    precision: 10,
+    scale: 2,
+    mode: 'number',
+  }),
+  cost: numeric('cost', {
+    precision: 10,
+    scale: 2,
+    mode: 'number',
+  }),
   isPublic: boolean('is_public').notNull().default(false),
   rsvpEnabled: boolean('rsvp_enabled').notNull().default(true),
   // True for the sample events the development seed gives a user (db/seed.ts). They belong to
@@ -86,6 +98,9 @@ export const events = pgTable('events', {
     .defaultNow()
     .$onUpdate(() => new Date()),
 })
+
+export const attendeeStatuses = ['pending', 'accepted', 'declined'] as const
+export type AttendeeStatus = (typeof attendeeStatuses)[number]
 
 export const invitationStatuses = ['pending', 'accepted', 'declined'] as const
 export type InvitationStatus = (typeof invitationStatuses)[number]
@@ -101,6 +116,9 @@ export const invitations = pgTable(
     eventId: uuid('event_id')
       .notNull()
       .references(() => events.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
     // Lower-cased, like users.email, so the two can be compared.
     email: text('email').notNull(),
     // Optional: filled in by the host when inviting or by the guest when answering.
@@ -147,10 +165,50 @@ export const registrations = pgTable(
   (table) => [unique('registrations_event_id_user_id_unique').on(table.eventId, table.userId)],
 )
 
+export const eventAttendees = pgTable(
+  'event_attendees',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+
+    eventId: uuid('event_id')
+      .notNull()
+      .references(() => events.id, { onDelete: 'cascade' }),
+
+    // Present when the attendee has an EventAI account.
+    userId: uuid('user_id').references(() => users.id, {
+      onDelete: 'cascade',
+    }),
+
+    // Links guests without accounts to their accepted invitation.
+    invitationId: uuid('invitation_id').references(() => invitations.id, {
+      onDelete: 'cascade',
+    }),
+
+    checkedInAt: timestamp('checked_in_at', { withTimezone: true }),
+
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => [
+    unique('event_attendees_event_id_user_id_unique').on(table.eventId, table.userId),
+    unique('event_attendees_invitation_id_unique').on(table.invitationId),
+    check(
+      'event_attendees_has_identity',
+      sql`${table.userId} IS NOT NULL OR ${table.invitationId} IS NOT NULL`,
+    ),
+  ],
+)
+
 export type User = typeof users.$inferSelect
 export type NewUser = typeof users.$inferInsert
 export type Event = typeof events.$inferSelect
 export type NewEvent = typeof events.$inferInsert
+export type EventAttendee = typeof eventAttendees.$inferSelect
+export type NewEventAttendee = typeof eventAttendees.$inferInsert
 export type Invitation = typeof invitations.$inferSelect
 export type NewInvitation = typeof invitations.$inferInsert
 export type Registration = typeof registrations.$inferSelect

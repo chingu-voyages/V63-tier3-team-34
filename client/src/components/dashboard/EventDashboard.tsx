@@ -5,7 +5,6 @@ import {
   LayoutDashboard,
   Calendar,
   ChartNoAxesCombined,
-  CircleDollarSign,
   Plus,
   Settings,
   Users,
@@ -24,8 +23,10 @@ import StatCard from './StatCard'
 import EventCard, { EventCardSkeleton } from './EventCard'
 import { exampleUsers } from './exampleUsers'
 import CreateEvent from './CreateEvent'
+import MyEvents from './MyEvents'
 import type { EventData } from './CreateEvent'
 import type { InvitedGuest } from './CreateEvent'
+import EventAnalytics from './EventAnalytics'
 import type { Attendee } from '../../types/event'
 import EventDetails, { EventDetailsSkeleton } from './EventDetails'
 import MyInvitations from './Invitations'
@@ -118,6 +119,10 @@ export default function EventsDashboard({ account }: { account: User }) {
   // The ids of the events this user is invited to. The API cannot list those yet, so there are
   // none and "My Invitations" stays empty.
   const [invitationIds, setInvitationIds] = useState<string[]>([])
+  const [analyticsEvents, setAnalyticsEvents] = useState<Event[]>([])
+  const [analyticsLoading, setAnalyticsLoading] = useState(false)
+  const [analyticsError, setAnalyticsError] = useState(false)
+  const [analyticsRetry, setAnalyticsRetry] = useState(0)
 
   const availableUsers: InvitedGuest[] = exampleUsers
 
@@ -194,6 +199,66 @@ export default function EventsDashboard({ account }: { account: User }) {
       cancelled = true
     }
   }, [currentPage, statusFilter, searchQuery, eventsView, queryKey, filterKey])
+
+  useEffect(() => {
+    if (selection !== 'Analytics') return
+
+    let cancelled = false
+
+    const loadAllAnalyticsEvents = async () => {
+      setAnalyticsLoading(true)
+      setAnalyticsError(false)
+
+      try {
+        const pageSize = 100
+
+        // Fetch the first page
+        const firstPage = await fetchMyEvents({
+          page: 1,
+          pageSize,
+        })
+
+        // Determine how many pages exist
+        const totalPages = firstPage.pagination.totalPages
+
+        // Fetch all remaining pages
+        const remainingPages = await Promise.all(
+          Array.from({ length: Math.max(0, totalPages - 1) }, (_, index) =>
+            fetchMyEvents({
+              page: index + 2,
+              pageSize,
+            }),
+          ),
+        )
+
+        // Combine all events into one array
+        const allApiEvents = [...firstPage.events, ...remainingPages.flatMap((page) => page.events)]
+
+        // Convert API events into your frontend Event type
+        const convertedEvents = allApiEvents.map((event) => toDashboardEvent(event))
+
+        if (!cancelled) {
+          setAnalyticsEvents(convertedEvents)
+        }
+      } catch (error) {
+        console.error('Failed to load analytics events:', error)
+
+        if (!cancelled) {
+          setAnalyticsError(true)
+        }
+      } finally {
+        if (!cancelled) {
+          setAnalyticsLoading(false)
+        }
+      }
+    }
+
+    void loadAllAnalyticsEvents()
+
+    return () => {
+      cancelled = true
+    }
+  }, [selection, analyticsRetry])
 
   useEffect(() => {
     const next = search.trim()
@@ -303,14 +368,15 @@ export default function EventsDashboard({ account }: { account: User }) {
     console.log('Event creation cancelled')
   }
 
-  const handleInvitationResponse = (eventId: string, response: InvitationResponse) => {
+  const handleInvitationResponse = (eventId: string, _response: InvitationResponse) => {
     // Create an attendee object using the current user's information.
-    const attendee = {
-      id: user.id,
+    const attendee: Attendee = {
+      id: String(user.id),
+      userId: String(user.id),
       firstName: user.firstName,
       lastName: user.lastName,
       email: user.email,
-      status: response,
+      status: 'Accepted',
     }
 
     // Update the event's attendee array.
@@ -322,14 +388,14 @@ export default function EventsDashboard({ account }: { account: User }) {
 
         // Check whether this user is already an attendee.
         const alreadyAttending = existingAttendees.some(
-          (existingAttendee) => existingAttendee.id === user.id,
+          (existingAttendee) => existingAttendee.userId === String(user.id),
         )
 
         return {
           ...event,
           attendees: alreadyAttending
             ? existingAttendees.map((existingAttendee) =>
-                existingAttendee.id === user.id ? attendee : existingAttendee,
+                existingAttendee.userId === String(user.id) ? attendee : existingAttendee,
               )
             : [...existingAttendees, attendee],
         }
@@ -388,7 +454,9 @@ export default function EventsDashboard({ account }: { account: User }) {
   }
 
   // Remove an attendee from the selected event
-  const handleRemoveAttendee = (attendeeId: number) => {
+  const handleRemoveAttendee = (attendeeId: string) => {
+    const eventId = selectedEvent?.id
+    if (!eventId) return
     if (!selectedEvent) return
 
     setEvents((prevEvents) =>
@@ -413,7 +481,9 @@ export default function EventsDashboard({ account }: { account: User }) {
   }
 
   // Toggle attendee check-in status
-  const handleCheckInAttendee = (attendeeId: number) => {
+  const handleCheckInAttendee = (attendeeId: string) => {
+    const eventId = selectedEvent?.id
+    if (!eventId) return
     const updateAttendee = (attendee: Attendee): Attendee => {
       // Only accepted attendees can be checked in
       if (attendee.id !== attendeeId || attendee.status !== 'Accepted') {
@@ -587,25 +657,14 @@ export default function EventsDashboard({ account }: { account: User }) {
                 : 'font-medium text-slate-600 transition hover:bg-indigo-50 hover:text-indigo-700'
             }`}
             onClick={() => {
+              setEventsView('My Events')
+              setStatusFilter('All')
+              setCurrentPage(1)
               setSelection('Analytics')
             }}
           >
             <ChartNoAxesCombined size={19} />
             Analytics
-          </div>
-
-          <div
-            className={`flex items-center gap-3 rounded-lg px-3 py-3 text-sm hover:cursor-pointer ${
-              selection === 'Financial'
-                ? 'bg-indigo-100 font-semibold text-indigo-700'
-                : 'font-medium text-slate-600 transition hover:bg-indigo-50 hover:text-indigo-700'
-            }`}
-            onClick={() => {
-              setSelection('Financial')
-            }}
-          >
-            <CircleDollarSign size={19} />
-            Financial
           </div>
 
           <div
@@ -666,7 +725,7 @@ export default function EventsDashboard({ account }: { account: User }) {
 
         {/* "Dashboard" and "My Events" both list the user's events; only the first has the
             status cards above the list. */}
-        {selection === 'Dashboard' || selection === 'My Events' ? (
+        {selection === 'Dashboard' ? (
           <div>
             {/* Statistics */}
             {selection === 'Dashboard' && (
@@ -733,22 +792,13 @@ export default function EventsDashboard({ account }: { account: User }) {
             <section>
               <div className="mb-4 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                  <h2 className="text-xl font-extrabold tracking-tight">
-                    {selection === 'My Events'
-                      ? 'My Events'
-                      : statusFilter === 'All'
-                        ? 'All Events'
-                        : statusFilter === 'Past'
-                          ? 'Completed Events'
-                          : `${statusFilter} Events`}
+                  <h2 className="text-xl font-bold text-slate-900">
+                    {statusFilter === 'All' && 'All Events'}
+                    {statusFilter === 'Upcoming' && 'Upcoming Events'}
+                    {statusFilter === 'Ongoing' && 'Ongoing Events'}
+                    {statusFilter === 'Past' && 'Completed Events'}
                   </h2>
-                  <p className="mt-1 text-sm text-slate-500">
-                    {selection === 'My Events'
-                      ? 'The events you created, starting with what is on now and next.'
-                      : "Keep track of what's happening next."}
-                  </p>
                 </div>
-
                 <div className="flex flex-wrap items-center gap-3">
                   {/* Search */}
                   <div className="w-[300px] flex items-center gap-2 rounded-lg border border-indigo-100 bg-white px-3 py-2 shadow-sm">
@@ -880,6 +930,35 @@ export default function EventsDashboard({ account }: { account: User }) {
             </section>
           </div>
         ) : null}
+        {/* My Events */}
+        {selection === 'My Events' && (
+          <MyEvents
+            events={events}
+            currentUser={account}
+            loading={eventsState === 'loading'}
+            error={eventsState === 'error'}
+            onRetry={retryLoadingEvents}
+            onViewEvent={openEventDetails}
+            currentPage={currentPage}
+            totalPages={totalPages}
+            total={totals?.total ?? 0}
+            onPageChange={goToPage}
+            search={search}
+            onSearchChange={(value) => {
+              setSearch(value)
+              setCurrentPage(1)
+            }}
+          />
+        )}
+        {/* Analytics */}
+        {selection === 'Analytics' && (
+          <EventAnalytics
+            events={analyticsEvents}
+            loading={analyticsLoading}
+            error={analyticsError}
+            onRetry={() => setAnalyticsRetry((prev) => prev + 1)}
+          />
+        )}
         {/* My Invitations */}
         {selection === 'My Invitations' && (
           <MyInvitations

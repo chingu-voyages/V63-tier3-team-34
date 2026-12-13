@@ -82,6 +82,23 @@ const admissionPrice = z.preprocess(
     .nullable(),
 )
 
+const financialAmountError = {
+  error: 'Amount must be a number between 0 and 99,999,999.99 with at most 2 decimal places',
+}
+
+const financialAmount = z.preprocess(
+  emptyToNull,
+  z
+    .number(financialAmountError)
+    .min(0, financialAmountError)
+    .max(99_999_999.99, financialAmountError)
+    .multipleOf(0.01, financialAmountError)
+    .nullable(),
+)
+
+const actualRevenue = financialAmount
+const cost = financialAmount
+
 const isPublic = z.boolean({ error: 'isPublic must be true or false' })
 const rsvpEnabled = z.boolean({ error: 'rsvpEnabled must be true or false' })
 
@@ -165,6 +182,8 @@ export const createEventSchema = z
       imageUrl: imageUrl.optional(),
       maxGuests: maxGuests.optional(),
       admissionPrice: admissionPrice.optional(),
+      actualRevenue: actualRevenue.optional(),
+      cost: cost.optional(),
       isPublic: isPublic.optional(),
       rsvpEnabled: rsvpEnabled.optional(),
     },
@@ -185,6 +204,8 @@ const updatableFields = {
   imageUrl,
   maxGuests,
   admissionPrice,
+  actualRevenue,
+  cost,
   isPublic,
   rsvpEnabled,
 }

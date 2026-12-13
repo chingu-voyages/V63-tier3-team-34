@@ -1,6 +1,12 @@
 import { and, asc, eq } from 'drizzle-orm'
 import { db } from './index.js'
-import { registrations, users, type NewRegistration, type RegistrationStatus } from './schema.js'
+import {
+  eventAttendees,
+  registrations,
+  users,
+  type NewRegistration,
+  type RegistrationStatus,
+} from './schema.js'
 
 /** Creates a registration for a user and event. */
 export async function createRegistration(data: NewRegistration) {
@@ -37,7 +43,7 @@ export async function findRegistrationsByEventId(eventId: string) {
     })
     .from(registrations)
     .innerJoin(users, eq(registrations.userId, users.id))
-    .where(eq(registrations.eventId, eventId))
+    .where(and(eq(registrations.eventId, eventId), eq(registrations.status, 'open')))
     .orderBy(asc(registrations.createdAt))
 }
 
@@ -52,17 +58,38 @@ export async function findRegistrationById(eventId: string, registrationId: stri
   return registration
 }
 
-/** Changes a registration's approval status. */
+/** Changes a registration's approval status and adds accepted users to the attendee list. */
 export async function updateRegistrationStatus(
   eventId: string,
   registrationId: string,
   status: RegistrationStatus,
 ) {
-  const [registration] = await db
-    .update(registrations)
-    .set({ status })
-    .where(and(eq(registrations.id, registrationId), eq(registrations.eventId, eventId)))
-    .returning()
+  return db.transaction(async (tx) => {
+    const [registration] = await tx
+      .update(registrations)
+      .set({ status })
+      .where(
+        and(
+          eq(registrations.id, registrationId),
+          eq(registrations.eventId, eventId),
+          eq(registrations.status, 'open'),
+        ),
+      )
+      .returning()
 
-  return registration
+    if (!registration) return undefined
+
+    // Only approved registrations become attendees.
+    if (status === 'accepted') {
+      await tx
+        .insert(eventAttendees)
+        .values({
+          eventId: registration.eventId,
+          userId: registration.userId,
+        })
+        .onConflictDoNothing()
+    }
+
+    return registration
+  })
 }

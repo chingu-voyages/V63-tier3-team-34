@@ -1,6 +1,14 @@
-import { and, asc, count, eq, ne } from 'drizzle-orm'
+import { and, asc, count, eq, inArray, ne } from 'drizzle-orm'
 import { db } from './index.js'
-import { events, invitations, type Event, type Invitation, type NewInvitation } from './schema.js'
+import {
+  events,
+  invitations,
+  eventAttendees,
+  users,
+  type Event,
+  type Invitation,
+  type NewInvitation,
+} from './schema.js'
 
 export type NewGuest = Pick<NewInvitation, 'email' | 'firstName' | 'lastName'>
 
@@ -19,15 +27,50 @@ export interface InvitationState extends InvitationWithEvent {
   otherAcceptedCount: number
 }
 
-/** Invites the guests who are not invited to the event yet and returns only those. */
+/**
+ * Invites guests who have not already been invited.
+ * Existing EventAI users are automatically linked by email.
+ */
 export async function createInvitations(
   eventId: string,
   guests: NewGuest[],
 ): Promise<Invitation[]> {
+  // Look for existing EventAI accounts matching the invitation emails.
+  const matchingUsers = await db
+    .select({
+      id: users.id,
+      email: users.email,
+      firstName: users.firstName,
+      lastName: users.lastName,
+    })
+    .from(users)
+    .where(
+      inArray(
+        users.email,
+        guests.map((guest) => guest.email),
+      ),
+    )
+
+  const usersByEmail = new Map(matchingUsers.map((user) => [user.email, user]))
+
   return db
     .insert(invitations)
-    .values(guests.map((guest) => ({ ...guest, eventId })))
-    .onConflictDoNothing({ target: [invitations.eventId, invitations.email] })
+    .values(
+      guests.map((guest) => {
+        const existingUser = usersByEmail.get(guest.email)
+
+        return {
+          ...guest,
+          eventId,
+          userId: existingUser?.id ?? null,
+          firstName: guest.firstName ?? existingUser?.firstName ?? null,
+          lastName: guest.lastName ?? existingUser?.lastName ?? null,
+        }
+      }),
+    )
+    .onConflictDoNothing({
+      target: [invitations.eventId, invitations.email],
+    })
     .returning()
 }
 
@@ -103,12 +146,53 @@ export async function answerInvitationByToken(
         ),
       )
 
-    const answer = decide({ invitation, event, otherAcceptedCount: others?.accepted ?? 0 })
+    const answer = decide({
+      invitation,
+      event,
+      otherAcceptedCount: others?.accepted ?? 0,
+    })
+
     const [updated] = await tx
       .update(invitations)
       .set(answer)
       .where(eq(invitations.id, invitation.id))
       .returning()
+
+    if (answer.status === 'accepted') {
+      // An invitation belonging to an existing account uses userId.
+      // An invitation belonging to an outside guest uses invitationId.
+      await tx
+        .insert(eventAttendees)
+        .values(
+          invitation.userId
+            ? {
+                eventId: event.id,
+                userId: invitation.userId,
+              }
+            : {
+                eventId: event.id,
+                invitationId: invitation.id,
+              },
+        )
+        .onConflictDoNothing()
+    } else {
+      // If the guest changes their answer to declined,
+      // remove their attendee record.
+      await tx
+        .delete(eventAttendees)
+        .where(
+          invitation.userId
+            ? and(
+                eq(eventAttendees.eventId, event.id),
+                eq(eventAttendees.userId, invitation.userId),
+              )
+            : and(
+                eq(eventAttendees.eventId, event.id),
+                eq(eventAttendees.invitationId, invitation.id),
+              ),
+        )
+    }
+
     return { invitation: updated!, event }
   })
 }

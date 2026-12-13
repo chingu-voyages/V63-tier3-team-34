@@ -86,7 +86,7 @@ export async function updateRegistration(
   )
 
   if (!updated) {
-    throw new HttpError(404, 'Registration not found')
+    throw new HttpError(409, 'This registration has already been reviewed')
   }
 
   return updated

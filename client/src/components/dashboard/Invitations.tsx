@@ -59,7 +59,8 @@ export default function MyInvitations({
           <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3">
             {currentInvitations.map((event) => {
               const response: InvitationResponse =
-                event.attendees?.find((attendee) => attendee.id === userId)?.status ?? 'Pending'
+                event.attendees?.find((attendee) => attendee.userId === String(userId))?.status ??
+                'Pending'
 
               return (
                 <div

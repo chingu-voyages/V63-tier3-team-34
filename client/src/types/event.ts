@@ -3,14 +3,15 @@ export type EventStatus = 'Upcoming' | 'Ongoing' | 'Past'
 export type InvitationResponse = 'Pending' | 'Accepted' | 'Declined'
 
 export interface Attendee {
-  id: number
+  id: string
+  userId: string
   firstName: string
   lastName: string
   email: string
   status: InvitationResponse
   checkedInAt?: string | null
   referralSource?: ReferralSource
-  referralOther?: string
+  referralOther?: string | null
 }
 
 export type RegistrationStatus = 'open' | 'accepted' | 'declined'
@@ -40,6 +41,8 @@ export interface Event {
   admissionPrice: number | null
   /** `null` when the host set no limit. */
   maxGuests: number | null
+  actualRevenue?: number | null
+  cost?: number | null
   date: string
   time: string
   location: string

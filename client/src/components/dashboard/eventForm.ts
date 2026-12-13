@@ -22,6 +22,8 @@ export function toEventForm(event: Event): EventData {
     image: event.imageUrl ?? '',
     maxGuests: event.maxGuests,
     admissionPrice: event.admissionPrice,
+    actualRevenue: event.actualRevenue ?? null,
+    cost: event.cost ?? null,
     isPublic: event.isPublic,
     rsvpEnabled: event.rsvpEnabled,
   }
@@ -43,6 +45,8 @@ export function toEventInput(form: EventData, original?: Event): EventInput {
     imageUrl: form.image ?? '',
     maxGuests: form.maxGuests ?? null,
     admissionPrice: form.admissionPrice ?? null,
+    actualRevenue: form.actualRevenue ?? null,
+    cost: form.cost ?? null,
     isPublic: form.isPublic,
     rsvpEnabled: form.rsvpEnabled,
   }

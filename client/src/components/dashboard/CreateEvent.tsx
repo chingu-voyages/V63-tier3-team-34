@@ -31,6 +31,8 @@ export interface EventData {
   /** `null` when left empty. */
   maxGuests?: number | null
   admissionPrice?: number | null
+  actualRevenue?: number | null
+  cost?: number | null
   isPublic?: boolean
   rsvpEnabled?: boolean
   coordinates?: {

@@ -73,21 +73,29 @@ export default function EventMetrics({ event, attendees }: EventMetricsProps) {
   const maximumRevenue = fee * capacity
   const expectedRevenue = fee * acceptedCount
 
-  // Unknown and missing referral sources are excluded from the denominator.
+  // Promotional source metrics, including Unknown and missing sources.
   const attendeesWithReferral = attendees as AttendeeWithReferral[]
-  const knownReferralAttendees = attendeesWithReferral.filter((attendee) =>
-    ['Email', 'Social Media', 'Referral', 'Other'].includes(attendee.referralSource ?? ''),
-  )
 
-  const referralSourceMetrics = ['Email', 'Social Media', 'Referral', 'Other'].map((source) => {
-    const matchingAttendees = knownReferralAttendees.filter(
-      (attendee) => attendee.referralSource === source,
+  const referralSources = ['Email', 'Social Media', 'Referral', 'Other', 'Unknown']
+
+  const getReferralSource = (source?: string) => {
+    return referralSources.includes(source ?? '') ? source! : 'Unknown'
+  }
+
+  const referralSourceMetrics = referralSources.map((source) => {
+    const matchingAttendees = attendeesWithReferral.filter(
+      (attendee) => getReferralSource(attendee.referralSource) === source,
     )
+
+    const checkInCount = matchingAttendees.filter(
+      (attendee) => attendee.status === 'Accepted' && attendee.checkedInAt,
+    ).length
 
     return {
       source,
-      count: matchingAttendees.length,
-      percentage: getPercentage(matchingAttendees.length, knownReferralAttendees.length),
+      registrations: matchingAttendees.length,
+      checkIns: checkInCount,
+      attendanceRate: getPercentage(checkInCount, matchingAttendees.length),
       otherDetails:
         source === 'Other'
           ? matchingAttendees
@@ -96,6 +104,13 @@ export default function EventMetrics({ event, attendees }: EventMetricsProps) {
           : [],
     }
   })
+
+  const totalRegistrations = referralSourceMetrics.reduce(
+    (total, metric) => total + metric.registrations,
+    0,
+  )
+
+  const totalCheckIns = referralSourceMetrics.reduce((total, metric) => total + metric.checkIns, 0)
 
   const handleSaveFinancialInput = (
     value: string,
@@ -266,39 +281,77 @@ export default function EventMetrics({ event, attendees }: EventMetricsProps) {
         <div className="mb-5">
           <h2 className="text-lg font-bold text-slate-900">Promotional Source Performance</h2>
           <p className="mt-1 text-sm text-slate-500">
-            Based on all attendees with a recorded promotional source, regardless of RSVP status.
+            Compare registrations and check-ins to see which promotional sources bring in attendees
+            who actually show up.
           </p>
         </div>
 
-        <div className="mb-4 rounded-lg bg-indigo-50 px-4 py-3 text-sm text-indigo-800">
-          <span className="font-semibold">{knownReferralAttendees.length}</span> attendees with a
-          known source. Unknown and missing sources are excluded.
+        {/* Overall totals */}
+        <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="rounded-xl bg-indigo-50 p-4">
+            <p className="text-sm font-medium text-indigo-700">Total Registrations</p>
+            <p className="mt-1 text-2xl font-extrabold text-indigo-900">{totalRegistrations}</p>
+          </div>
+
+          <div className="rounded-xl bg-emerald-50 p-4">
+            <p className="text-sm font-medium text-emerald-700">Total Check-ins</p>
+            <p className="mt-1 text-2xl font-extrabold text-emerald-900">{totalCheckIns}</p>
+          </div>
         </div>
 
-        {knownReferralAttendees.length > 0 ? (
-          <div className="space-y-4">
+        {/* Individual promotional sources */}
+        {totalRegistrations > 0 ? (
+          <div className="space-y-6">
             {referralSourceMetrics.map((metric) => (
               <div key={metric.source}>
-                <div className="mb-2 flex items-center justify-between gap-3">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <p className="text-sm font-semibold text-slate-800">{metric.source}</p>
+                    <p className="font-semibold text-slate-800">{metric.source}</p>
+
                     {metric.source === 'Other' && metric.otherDetails.length > 0 && (
                       <p className="mt-1 text-xs text-slate-500">
                         {Array.from(new Set(metric.otherDetails)).join(' · ')}
                       </p>
                     )}
                   </div>
-                  <div className="shrink-0 text-right">
-                    <p className="text-sm font-bold tabular-nums text-slate-900">
-                      {metric.count} ({metric.percentage}%)
+
+                  <div className="text-right">
+                    <p className="text-sm font-bold text-slate-900">
+                      {metric.attendanceRate}% attendance
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      {metric.checkIns} of {metric.registrations} checked in
                     </p>
                   </div>
                 </div>
-                <div className="h-2.5 overflow-hidden rounded-full bg-slate-100">
-                  <div
-                    className="h-full rounded-full bg-indigo-500 transition-all"
-                    style={{ width: `${metric.percentage}%` }}
-                  />
+
+                {/* Registrations bar */}
+                <div className="mb-2">
+                  <div className="mb-1 flex justify-between text-xs text-slate-500">
+                    <span>Registrations</span>
+                    <span>{metric.registrations}</span>
+                  </div>
+
+                  <div className="h-2.5 overflow-hidden rounded-full bg-slate-100">
+                    <div className="h-full rounded-full bg-indigo-500" style={{ width: '100%' }} />
+                  </div>
+                </div>
+
+                {/* Check-ins bar */}
+                <div>
+                  <div className="mb-1 flex justify-between text-xs text-slate-500">
+                    <span>Check-ins</span>
+                    <span>{metric.checkIns}</span>
+                  </div>
+
+                  <div className="h-2.5 overflow-hidden rounded-full bg-slate-100">
+                    <div
+                      className="h-full rounded-full bg-emerald-500 transition-all"
+                      style={{
+                        width: `${metric.attendanceRate}%`,
+                      }}
+                    />
+                  </div>
                 </div>
               </div>
             ))}
@@ -307,8 +360,7 @@ export default function EventMetrics({ event, attendees }: EventMetricsProps) {
           <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-7 text-center">
             <p className="font-semibold text-slate-700">No promotional source data yet</p>
             <p className="mt-1 text-sm text-slate-500">
-              Source metrics will appear as attendees register and select how they heard about the
-              event.
+              Registration and check-in comparisons will appear as attendees register and check in.
             </p>
           </div>
         )}

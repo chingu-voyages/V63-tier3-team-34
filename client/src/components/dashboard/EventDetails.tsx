@@ -58,8 +58,8 @@ interface EventDetailsProps {
   onDelete?: () => Promise<void>
   availableUsers?: InvitedGuest[]
   onInviteAttendees?: (attendees: Attendee[]) => void
-  onRemoveAttendee?: (attendeeId: number) => void
-  onCheckInAttendee?: (attendeeId: number) => void
+  onRemoveAttendee?: (attendeeId: string) => void
+  onCheckInAttendee: (attendeeId: string) => void
   currentUser: User
   isHost: boolean
 }
@@ -157,7 +157,8 @@ export default function EventDetails({
     (user) =>
       !attendees.some(
         (attendee) =>
-          attendee.id === user.id || attendee.email.toLowerCase() === user.email.toLowerCase(),
+          attendee.userId === String(user.id) ||
+          attendee.email.toLowerCase() === user.email.toLowerCase(),
       ),
   )
 
@@ -178,15 +179,14 @@ export default function EventDetails({
 
   // Invite selected users
   const handleInvite = () => {
-    const newAttendees: Attendee[] = availableToInvite
-      .filter((user) => selectedUsers.includes(user.id))
-      .map((user) => ({
-        id: user.id,
-        firstName: user.firstName,
-        lastName: user.lastName,
-        email: user.email,
-        status: 'Pending',
-      }))
+    const newAttendees: Attendee[] = availableToInvite.map((invitedUser) => ({
+      id: String(invitedUser.id),
+      userId: String(invitedUser.id),
+      firstName: invitedUser.firstName,
+      lastName: invitedUser.lastName,
+      email: invitedUser.email,
+      status: 'Pending',
+    }))
 
     if (newAttendees.length > 0) {
       onInviteAttendees?.(newAttendees)

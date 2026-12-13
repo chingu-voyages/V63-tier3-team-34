@@ -31,6 +31,8 @@ const gala: ApiEvent = {
   imageUrl: 'https://images.example.com/gala.png',
   maxGuests: 30,
   admissionPrice: 50,
+  actualRevenue: null,
+  cost: null,
   isPublic: false,
   rsvpEnabled: true,
   isSample: false,
@@ -45,6 +47,8 @@ const springGala: ApiEvent = {
   endsAt: local(2020, 4, 10, 23, 0),
   maxGuests: null,
   admissionPrice: 0,
+  actualRevenue: null,
+  cost: null,
 }
 
 /** `count` upcoming events, "Meetup 01" first, each starting a day after the one before. */
@@ -102,7 +106,13 @@ function stubServer(user: typeof ada | null, events: ApiEvent[] = []) {
     if (url === '/api/auth/me') return Response.json({ user })
     if (url.startsWith('/api/events/all?') || url.startsWith('/api/events?')) {
       if (!user) return new Response(null, { status: 401 })
-      return Response.json(listEvents(events, new URLSearchParams(url.split('?')[1])))
+
+      const isAllEvents = url.startsWith('/api/events/all?')
+      const query = new URLSearchParams(url.split('?')[1])
+
+      const matchingEvents = isAllEvents ? events : events.filter((event) => !event.isSample)
+
+      return Response.json(listEvents(matchingEvents, query))
     }
     if (url === '/api/events' && init?.method === 'POST') {
       const created: ApiEvent = {
@@ -114,6 +124,8 @@ function stubServer(user: typeof ada | null, events: ApiEvent[] = []) {
         imageUrl: null,
         maxGuests: null,
         admissionPrice: null,
+        actualRevenue: null,
+        cost: null,
         ...(JSON.parse(init.body as string) as Partial<ApiEvent>),
         id: `11111111-1111-4111-8111-${String(events.length + 1).padStart(12, '0')}`,
       }
@@ -473,6 +485,8 @@ describe('App', () => {
         imageUrl: uploadedImageUrl,
         maxGuests: 40,
         admissionPrice: 12.5,
+        actualRevenue: null,
+        cost: null,
         isPublic: false,
         rsvpEnabled: true,
       },
@@ -656,6 +670,8 @@ describe('App', () => {
         imageUrl: 'https://images.example.com/gala.png',
         maxGuests: 45,
         admissionPrice: 50,
+        actualRevenue: null,
+        cost: null,
         isPublic: false,
         rsvpEnabled: false,
       },
@@ -935,6 +951,8 @@ describe('App', () => {
         imageUrl: uploadedImageUrl,
         maxGuests: 40,
         admissionPrice: 12.5,
+        actualRevenue: null,
+        cost: null,
         isPublic: false,
         rsvpEnabled: true,
       },
