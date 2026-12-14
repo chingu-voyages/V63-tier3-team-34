@@ -78,6 +78,8 @@ export const events = pgTable('events', {
   imageUrl: text('image_url'),
   maxGuests: integer('max_guests'),
   admissionPrice: numeric('admission_price', { precision: 10, scale: 2, mode: 'number' }),
+  cost: numeric('cost', { precision: 10, scale: 2 }),
+  actualRevenue: numeric('actual_revenue', { precision: 10, scale: 2 }),
   isPublic: boolean('is_public').notNull().default(false),
   rsvpEnabled: boolean('rsvp_enabled').notNull().default(true),
   // True for the sample events the development seed gives a user (db/seed.ts). They belong to

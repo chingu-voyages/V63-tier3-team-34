@@ -15,6 +15,8 @@ export interface ApiEvent {
   imageUrl: string | null
   maxGuests: number | null
   admissionPrice: number | null
+  cost: number | null
+  actualRevenue: number | null
   isPublic: boolean
   rsvpEnabled: boolean
   /** True for the sample events the server gives a new user: theirs, but not created by them. */
@@ -34,6 +36,8 @@ export interface EventInput {
   imageUrl?: string | null
   maxGuests?: number | null
   admissionPrice?: number | null
+  cost?: number | null
+  actualRevenue?: number | null
   isPublic?: boolean
   rsvpEnabled?: boolean
 }
@@ -259,6 +263,8 @@ export function toDashboardEvent(event: ApiEvent, now = new Date()): Event {
     description: event.description ?? undefined,
     eventType: event.eventType ?? undefined,
     admissionPrice: event.admissionPrice,
+    cost: event.cost,
+    actualRevenue: event.actualRevenue,
     maxGuests: event.maxGuests,
     // In the viewer's own timezone, e.g. "Dec 05, 2026" and "7:00 PM".
     date: start.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }),

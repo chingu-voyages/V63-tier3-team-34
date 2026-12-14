@@ -169,7 +169,21 @@ export async function updateEvent(
     throw startsInThePast()
   }
 
-  const event = await eventsRepo.updateEvent(id, input)
+  const { cost, actualRevenue, ...otherFields } = input
+
+  const updateInput: Parameters<typeof eventsRepo.updateEvent>[1] = {
+    ...otherFields,
+
+    ...(cost !== undefined && {
+      cost: cost === null ? null : String(cost),
+    }),
+
+    ...(actualRevenue !== undefined && {
+      actualRevenue: actualRevenue === null ? null : String(actualRevenue),
+    }),
+  }
+
+  const event = await eventsRepo.updateEvent(id, updateInput)
   // Deleted between the read above and the update.
   if (!event) throw eventNotFound()
   // The picture was replaced or taken off: the uploaded file of the old one is not shown any more.

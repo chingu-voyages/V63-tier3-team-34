@@ -5,7 +5,6 @@ import {
   LayoutDashboard,
   Calendar,
   ChartNoAxesCombined,
-  CircleDollarSign,
   Plus,
   Settings,
   Users,
@@ -23,6 +22,7 @@ import {
 import StatCard from './StatCard'
 import EventCard, { EventCardSkeleton } from './EventCard'
 import CreateEvent from './CreateEvent'
+import EventAnalytics from './EventAnalytics'
 import type { EventData, InvitedGuest } from './CreateEvent'
 import EventDetails, { EventDetailsSkeleton } from './EventDetails'
 import EmailTemplates from './EmailTemplates'
@@ -72,7 +72,7 @@ const sidebarLinks: { page: SidebarPage; icon: ReactNode }[] = [
   { page: 'Create Event', icon: <Plus size={19} /> },
   { page: 'Email Templates', icon: <Mail size={19} /> },
   { page: 'Analytics', icon: <ChartNoAxesCombined size={19} /> },
-  { page: 'Financial', icon: <CircleDollarSign size={19} /> },
+
   { page: 'Settings', icon: <Settings size={19} /> },
 ]
 
@@ -143,6 +143,10 @@ export default function EventsDashboard({ account }: { account: User }) {
   // Whether the draft's form has been shown: the draft is done with once that form is left,
   // saved or not. Until then it stays in the browser, so reloading the page does not lose it.
   const draftShown = useRef(false)
+  const [analyticsEvents, setAnalyticsEvents] = useState<Event[]>([])
+  const [analyticsLoading, setAnalyticsLoading] = useState(false)
+  const [analyticsError, setAnalyticsError] = useState(false)
+  const [analyticsRetry, setAnalyticsRetry] = useState(0)
   useEffect(() => {
     if (!draft) return
     if (selection === 'Create Event') draftShown.current = true
@@ -228,6 +232,66 @@ export default function EventsDashboard({ account }: { account: User }) {
       cancelled = true
     }
   }, [currentPage, statusFilter, searchQuery, eventsView, queryKey, filterKey])
+
+  useEffect(() => {
+    if (selection !== 'Analytics') return
+
+    let cancelled = false
+
+    const loadAllAnalyticsEvents = async () => {
+      setAnalyticsLoading(true)
+      setAnalyticsError(false)
+
+      try {
+        const pageSize = 100
+
+        // Fetch the first page
+        const firstPage = await fetchMyEvents({
+          page: 1,
+          pageSize,
+        })
+
+        // Determine how many pages exist
+        const totalPages = firstPage.pagination.totalPages
+
+        // Fetch all remaining pages
+        const remainingPages = await Promise.all(
+          Array.from({ length: Math.max(0, totalPages - 1) }, (_, index) =>
+            fetchMyEvents({
+              page: index + 2,
+              pageSize,
+            }),
+          ),
+        )
+
+        // Combine all events into one array
+        const allApiEvents = [...firstPage.events, ...remainingPages.flatMap((page) => page.events)]
+
+        // Convert API events into your frontend Event type
+        const convertedEvents = allApiEvents.map((event) => toDashboardEvent(event))
+
+        if (!cancelled) {
+          setAnalyticsEvents(convertedEvents)
+        }
+      } catch (error) {
+        console.error('Failed to load analytics events:', error)
+
+        if (!cancelled) {
+          setAnalyticsError(true)
+        }
+      } finally {
+        if (!cancelled) {
+          setAnalyticsLoading(false)
+        }
+      }
+    }
+
+    void loadAllAnalyticsEvents()
+
+    return () => {
+      cancelled = true
+    }
+  }, [selection, analyticsRetry])
 
   useEffect(() => {
     const next = search.trim()
@@ -819,6 +883,15 @@ export default function EventsDashboard({ account }: { account: User }) {
             onEdit={() => navigate(eventPath(selectedEvent.id, 'edit'))}
             onBack={closeEventDetails}
             onDelete={handleDelete}
+          />
+        )}
+        {/* Analytics */}
+        {selection === 'Analytics' && (
+          <EventAnalytics
+            events={analyticsEvents}
+            loading={analyticsLoading}
+            error={analyticsError}
+            onRetry={() => setAnalyticsRetry((prev) => prev + 1)}
           />
         )}
 
