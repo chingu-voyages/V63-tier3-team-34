@@ -54,7 +54,13 @@ describe('dashboard URLs', () => {
 
 describe('the tabs of an event', () => {
   it('has registrations for a public event only', () => {
-    expect(tabsOf({ isPublic: true })).toEqual(['registrations', 'attendees', 'metrics'])
-    expect(tabsOf({ isPublic: false })).toEqual(['attendees', 'metrics'])
+    expect(tabsOf({ isPublic: true })).toEqual([
+      'registrations',
+      'attendees',
+      'metrics',
+      'insights',
+    ])
+
+    expect(tabsOf({ isPublic: false })).toEqual(['attendees', 'metrics', 'insights'])
   })
 })
