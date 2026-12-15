@@ -19,6 +19,8 @@ const apiEvent: ApiEvent = {
   imageUrl: 'https://images.example.com/gala.png',
   maxGuests: 30,
   admissionPrice: 19.99,
+  actualRevenue: null,
+  cost: null,
   isPublic: false,
   rsvpEnabled: true,
   isSample: false,
@@ -35,6 +37,8 @@ const bare = toDashboardEvent({
   imageUrl: null,
   maxGuests: null,
   admissionPrice: null,
+  actualRevenue: null,
+  cost: null,
 })
 
 describe('toEventForm', () => {
@@ -52,6 +56,8 @@ describe('toEventForm', () => {
       image: 'https://images.example.com/gala.png',
       maxGuests: 30,
       admissionPrice: 19.99,
+      actualRevenue: null,
+      cost: null,
       isPublic: false,
       rsvpEnabled: true,
     })
@@ -68,6 +74,8 @@ describe('toEventForm', () => {
       image: '',
       maxGuests: null,
       admissionPrice: null,
+      actualRevenue: null,
+      cost: null,
     })
   })
 })
@@ -94,6 +102,8 @@ describe('toEventInput', () => {
       imageUrl: 'https://images.example.com/gala.png',
       maxGuests: 30,
       admissionPrice: 19.99,
+      actualRevenue: null,
+      cost: null,
       isPublic: false,
       rsvpEnabled: true,
     })

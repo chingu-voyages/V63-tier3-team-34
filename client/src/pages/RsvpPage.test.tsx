@@ -28,6 +28,8 @@ const gala: ApiEvent = {
   imageUrl: null,
   maxGuests: 30,
   admissionPrice: 50,
+  actualRevenue: null,
+  cost: null,
   isPublic: false,
   rsvpEnabled: true,
   isSample: false,

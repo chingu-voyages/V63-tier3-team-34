@@ -82,6 +82,20 @@ const admissionPrice = z.preprocess(
     .nullable(),
 )
 
+const financialAmountError = {
+  error: 'Financial amount must be a number of at least 0 with at most 2 decimal places',
+}
+
+const financialAmount = z.preprocess(
+  emptyToNull,
+  z
+    .number(financialAmountError)
+    .min(0, financialAmountError)
+    .max(99_999_999.99, financialAmountError)
+    .multipleOf(0.01, financialAmountError)
+    .nullable(),
+)
+
 const isPublic = z.boolean({ error: 'isPublic must be true or false' })
 const rsvpEnabled = z.boolean({ error: 'rsvpEnabled must be true or false' })
 
@@ -185,6 +199,8 @@ const updatableFields = {
   imageUrl,
   maxGuests,
   admissionPrice,
+  cost: financialAmount,
+  actualRevenue: financialAmount,
   isPublic,
   rsvpEnabled,
 }

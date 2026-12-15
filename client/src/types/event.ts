@@ -3,7 +3,7 @@ export type EventStatus = 'Upcoming' | 'Ongoing' | 'Past'
 export type InvitationResponse = 'Pending' | 'Accepted' | 'Declined'
 
 export interface Attendee {
-  id: number
+  id: string
   firstName: string
   lastName: string
   email: string
@@ -38,6 +38,8 @@ export interface Event {
   eventType?: string
   /** `null` when the host set no price, which is shown the same way as a free event. */
   admissionPrice: number | null
+  actualRevenue?: number | null
+  cost?: number | null
   /** `null` when the host set no limit. */
   maxGuests: number | null
   date: string

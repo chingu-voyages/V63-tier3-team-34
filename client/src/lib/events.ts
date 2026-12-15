@@ -15,6 +15,8 @@ export interface ApiEvent {
   imageUrl: string | null
   maxGuests: number | null
   admissionPrice: number | null
+  cost: number | null
+  actualRevenue: number | null
   isPublic: boolean
   rsvpEnabled: boolean
   /** True for the sample events the server gives a new user: theirs, but not created by them. */
@@ -34,8 +36,22 @@ export interface EventInput {
   imageUrl?: string | null
   maxGuests?: number | null
   admissionPrice?: number | null
+  cost?: number | null
+  actualRevenue?: number | null
   isPublic?: boolean
   rsvpEnabled?: boolean
+}
+
+export interface EventInsight {
+  title: string
+  observation: string
+  recommendation: string
+  priority: 'high' | 'medium' | 'low'
+}
+
+export interface EventInsights {
+  summary: string
+  insights: EventInsight[]
 }
 
 /** A request the server refused. `messages` are ready to show to the user. */
@@ -259,6 +275,8 @@ export function toDashboardEvent(event: ApiEvent, now = new Date()): Event {
     description: event.description ?? undefined,
     eventType: event.eventType ?? undefined,
     admissionPrice: event.admissionPrice,
+    cost: event.cost,
+    actualRevenue: event.actualRevenue,
     maxGuests: event.maxGuests,
     // In the viewer's own timezone, e.g. "Dec 05, 2026" and "7:00 PM".
     date: start.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }),
@@ -321,4 +339,18 @@ export async function updateRegistration(
   if (!response.ok) throw await toApiError(response)
 
   return (await response.json()) as Registration
+}
+
+/**
+ * Generates AI-powered insights for an event.
+ * Only the event organizer can request insights.
+ */
+export async function generateEventInsights(eventId: string): Promise<EventInsights> {
+  const response = await fetch(`/api/events/${encodeURIComponent(eventId)}/insights`, {
+    method: 'POST',
+  })
+
+  if (!response.ok) throw await toApiError(response)
+
+  return (await response.json()) as EventInsights
 }

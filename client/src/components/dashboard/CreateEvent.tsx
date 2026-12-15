@@ -40,6 +40,8 @@ export interface EventData {
   /** `null` when left empty. */
   maxGuests?: number | null
   admissionPrice?: number | null
+  actualRevenue?: number | null
+  cost?: number | null
   isPublic?: boolean
   rsvpEnabled?: boolean
   coordinates?: {
@@ -398,6 +400,10 @@ export default function CreateEvent({
       await onSave(
         {
           ...event,
+          ...(!draft || event.cost !== undefined ? { cost: event.cost ?? null } : {}),
+          ...(!draft || event.actualRevenue !== undefined
+            ? { actualRevenue: event.actualRevenue ?? null }
+            : {}),
           image,
           maxGuests: maxGuests === '' ? null : Number(maxGuests),
           admissionPrice: admissionPrice === '' ? null : Number(admissionPrice),
