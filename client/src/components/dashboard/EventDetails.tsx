@@ -56,6 +56,7 @@ import type { EventData } from './CreateEvent'
 import EmailTemplateSelect from './EmailTemplateSelect'
 import InviteGuestDialog, { type GuestDetails } from './InviteGuestDialog'
 import EventMetrics from './EventMetrics'
+import EventInsights from './EventInsights'
 import { tabsOf, type EventTab } from './dashboardRoutes'
 
 const responseOf: Record<Invitation['status'], InvitationResponse> = {
@@ -847,6 +848,19 @@ export default function EventDetails({
                     >
                       Metrics
                     </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={activeTab === 'insights'}
+                      onClick={() => setActiveTab('insights')}
+                      className={`rounded-lg px-4 py-2.5 text-sm font-semibold transition ${
+                        activeTab === 'insights'
+                          ? 'bg-indigo-600 text-white shadow-sm'
+                          : 'bg-slate-100 text-slate-600 hover:bg-indigo-50 hover:text-indigo-700'
+                      }`}
+                    >
+                      Insights
+                    </button>
                   </div>
                 </div>
               </section>
@@ -1545,9 +1559,16 @@ export default function EventDetails({
                 </div>
               )}
             </div>
+            {/* Metrics Tab */}
             {activeTab === 'metrics' && isHost && (
-              <EventMetrics event={event} attendees={attendees} />
+              <div className="space-y-6">
+                {/* Existing Event Metrics */}
+                <EventMetrics event={event} attendees={attendees} />
+              </div>
             )}
+            {/* Insights Tab */}
+            {activeTab === 'insights' && isHost && <EventInsights eventId={String(event.id)} />}
+
             {/* Remove confirmation. It cannot be closed while the guest is being removed. */}
             <Dialog
               open={removing !== null}

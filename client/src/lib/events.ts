@@ -42,6 +42,18 @@ export interface EventInput {
   rsvpEnabled?: boolean
 }
 
+export interface EventInsight {
+  title: string
+  observation: string
+  recommendation: string
+  priority: 'high' | 'medium' | 'low'
+}
+
+export interface EventInsights {
+  summary: string
+  insights: EventInsight[]
+}
+
 /** A request the server refused. `messages` are ready to show to the user. */
 export class ApiError extends Error {
   readonly status: number
@@ -327,4 +339,18 @@ export async function updateRegistration(
   if (!response.ok) throw await toApiError(response)
 
   return (await response.json()) as Registration
+}
+
+/**
+ * Generates AI-powered insights for an event.
+ * Only the event organizer can request insights.
+ */
+export async function generateEventInsights(eventId: string): Promise<EventInsights> {
+  const response = await fetch(`/api/events/${encodeURIComponent(eventId)}/insights`, {
+    method: 'POST',
+  })
+
+  if (!response.ok) throw await toApiError(response)
+
+  return (await response.json()) as EventInsights
 }

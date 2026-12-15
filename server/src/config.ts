@@ -30,6 +30,9 @@ export const config = {
   ai: {
     deepseekApiKey: process.env.DEEPSEEK_API_KEY ?? '',
     deepseekModel: process.env.DEEPSEEK_MODEL || 'deepseek-chat',
+
+    geminiApiKey: process.env.GEMINI_API_KEY ?? '',
+    geminiModel: process.env.GEMINI_MODEL || 'gemini-3.8-flash',
   },
   // A provider with no client id/secret is switched off; the server still starts without them.
   oauth: {

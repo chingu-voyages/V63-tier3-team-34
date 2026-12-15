@@ -1,5 +1,5 @@
 /** The tabs of an event's page, for its host. */
-export const eventTabs = ['registrations', 'attendees', 'metrics'] as const
+export const eventTabs = ['registrations', 'attendees', 'metrics', 'insights'] as const
 export type EventTab = (typeof eventTabs)[number]
 
 /**
@@ -7,7 +7,7 @@ export type EventTab = (typeof eventTabs)[number]
  * by email only, so it has no Registrations tab.
  */
 export function tabsOf(event: { isPublic?: boolean }): EventTab[] {
-  return event.isPublic === false ? ['attendees', 'metrics'] : [...eventTabs]
+  return event.isPublic === false ? ['attendees', 'metrics', 'insights'] : [...eventTabs]
 }
 
 /** Where the dashboard lives. Each of its pages, and each tab of an event, has a URL under it. */

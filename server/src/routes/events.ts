@@ -14,6 +14,7 @@ import {
   updateRegistrationSchema,
 } from '../schemas/registrations-schema.js'
 import * as registrationsService from '../services/registrations-service.js'
+import * as eventInsightsService from '../services/event-insights-service.js'
 
 export const eventsRouter = Router()
 
@@ -90,6 +91,15 @@ eventsRouter.patch('/:id/registrations/:registrationId', requireAuth, async (req
   )
 
   res.json(registration)
+})
+
+// Organizer-only: generate AI insights for an event.
+eventsRouter.post('/:id/insights', requireAuth, async (req, res) => {
+  const { id } = eventIdParamsSchema.parse(req.params)
+
+  const insights = await eventInsightsService.createEventInsights(id, req.user!.id)
+
+  res.json(insights)
 })
 
 eventsRouter.get('/:id', async (req, res) => {
