@@ -14,7 +14,7 @@ import { Footer } from '@/components/home/Footer'
 import { HomeDialog } from '@/components/home/HomeDialog'
 import EventDashboard from '@/components/dashboard/EventDashboard'
 import GuestDashboard from '@/components/dashboard/GuestDashboard'
-import { hasEventDraft } from '@/components/dashboard/eventDraft'
+import { DASHBOARD_PATH } from '@/components/dashboard/dashboardRoutes'
 import { AuthProvider } from '@/components/auth/AuthProvider'
 import { RequireAuth } from '@/components/auth/RequireAuth'
 import { SignInDialog } from '@/components/auth/SignInDialog'
@@ -130,11 +130,10 @@ function AppContent() {
           if (!open) setModal(null)
         }}
         authError={authError}
-        // After logging in, the browser comes back to the page the dialog was opened on. The
-        // exception is a guest whose login from the demo failed, which lands them here with
-        // their event still waiting: the next attempt takes them on to the dashboard, where
-        // it is.
-        returnTo={authError && hasEventDraft() ? '/eventdashboard' : pathname + search + hash}
+        // Logging in from the landing page leads to the dashboard. That includes another try
+        // after a failed login, which always lands here. From any other page, such as a shared
+        // event, the browser comes back to that page.
+        returnTo={pathname === '/' ? DASHBOARD_PATH : pathname + search + hash}
       />
       <HomeDialog
         modal={modal}
