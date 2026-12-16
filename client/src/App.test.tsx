@@ -1291,21 +1291,21 @@ describe('App', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
-  it('offers GitHub and Google sign-in from the header and closes the dialog', async () => {
+  it('offers GitHub and Google sign-in that lead from the landing page to the dashboard', async () => {
     render(<App />)
     fireEvent.click(screen.getByRole('button', { name: 'Sign In' }))
     const dialog = screen.getByRole('dialog', { name: 'Welcome to EventAI' })
     expect(
       within(dialog).getByRole('link', { name: 'Continue with GitHub' }).getAttribute('href'),
-    ).toBe('/api/auth/github?returnTo=%2F')
+    ).toBe('/api/auth/github?returnTo=%2Feventdashboard')
     expect(
       within(dialog).getByRole('link', { name: 'Continue with Google' }).getAttribute('href'),
-    ).toBe('/api/auth/google?returnTo=%2F')
+    ).toBe('/api/auth/google?returnTo=%2Feventdashboard')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
-  it('sends the user back to the page they signed in from', () => {
+  it('sends the user back to the event page they signed in from', () => {
     window.history.replaceState({}, '', '/events/ai?ref=share#details')
     render(<App />)
     fireEvent.click(screen.getByRole('button', { name: 'Sign In' }))
@@ -1356,7 +1356,7 @@ describe('App', () => {
     await waitFor(() => expect(window.location.search).toBe(''))
     expect(
       within(dialog).getByRole('link', { name: 'Continue with GitHub' }).getAttribute('href'),
-    ).toBe('/api/auth/github?returnTo=%2F')
+    ).toBe('/api/auth/github?returnTo=%2Feventdashboard')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     fireEvent.click(screen.getByRole('button', { name: 'Sign In' }))

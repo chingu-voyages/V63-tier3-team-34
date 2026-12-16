@@ -1,13 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeIndexedDB } from '@/test-indexeddb'
 import type { EventData } from './CreateEvent'
-import {
-  discardEventDraft,
-  hasEventDraft,
-  loadDraftImage,
-  readEventDraft,
-  saveEventDraft,
-} from './eventDraft'
+import { discardEventDraft, loadDraftImage, readEventDraft, saveEventDraft } from './eventDraft'
 
 const event: EventData = {
   title: 'Launch Party',
@@ -41,13 +35,11 @@ afterEach(() => {
 describe('the draft of an event that a guest set up', () => {
   it('is not there until one is kept', async () => {
     expect(readEventDraft()).toBeNull()
-    expect(hasEventDraft()).toBe(false)
     expect(await loadDraftImage()).toBeNull()
   })
 
   it('keeps everything that was filled in', async () => {
     await saveEventDraft(event, null)
-    expect(hasEventDraft()).toBe(true)
     expect(readEventDraft()).toEqual({ event, image: 'none' })
     // Reading does not use it up: a reload finds it again.
     expect(readEventDraft()).toEqual({ event, image: 'none' })
