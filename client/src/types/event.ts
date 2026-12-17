@@ -4,6 +4,7 @@ export type InvitationResponse = 'Pending' | 'Accepted' | 'Declined'
 
 export interface Attendee {
   id: string
+  userId?: string | null
   firstName: string
   lastName: string
   email: string

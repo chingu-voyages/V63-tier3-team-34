@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import {
   CalendarDays,
   Users,
@@ -11,11 +11,37 @@ import {
 } from 'lucide-react'
 import type { Event, Attendee, Registration } from '../../types/event'
 
+interface EventAnalyticsData {
+  eventId: string
+  attendees: Attendee[]
+  registrations: Registration[]
+}
+
 interface EventAnalyticsProps {
   events: Event[]
+  analyticsData: EventAnalyticsData[]
   loading?: boolean
   error?: boolean
   onRetry?: () => void
+}
+
+type SortColumn =
+  | 'title'
+  | 'status'
+  | 'registrationCount'
+  | 'checkInCount'
+  | 'attendance'
+  | 'expectedRevenue'
+  | 'maximumRevenue'
+  | 'actualRevenue'
+  | 'cost'
+  | 'profitLoss'
+
+type SortDirection = 'asc' | 'desc'
+
+type AttendeeWithReferral = Attendee & {
+  referralSource?: string
+  referralOther?: string
 }
 
 // type SourceMetric = {
@@ -68,8 +94,10 @@ function getEventCounts(event: Event) {
   const attendees: Attendee[] = event.attendees ?? []
   const registrations: Registration[] | undefined = event.registrations
 
-  // Use registrations when available; otherwise use the attendee list.
-  const registrationCount = registrations ? registrations.length : attendees.length
+  // Use registrations when they contain records.
+  // Otherwise, fall back to the attendee list.
+  const registrationCount =
+    registrations && registrations.length > 0 ? registrations.length : attendees.length
 
   const acceptedCount = attendees.filter((attendee) => attendee.status === 'Accepted').length
 
@@ -92,13 +120,66 @@ function getEventCounts(event: Event) {
 
 export default function EventAnalytics({
   events,
+  analyticsData,
   loading = false,
   error = false,
   onRetry,
 }: EventAnalyticsProps) {
+  const [sortColumn, setSortColumn] = useState<SortColumn | null>(null)
+  const [sortDirection, setSortDirection] = useState<SortDirection>('asc')
+
+  type EventStatusFilter = 'All Events' | 'Upcoming' | 'Ongoing' | 'Past'
+
+  const [statusFilter, setStatusFilter] = useState<EventStatusFilter>('All Events')
+
+  const [selectedEventIds, setSelectedEventIds] = useState<string[]>([])
+  const [showCompareModal, setShowCompareModal] = useState(false)
+
+  const toggleEventSelection = (eventId: string) => {
+    setSelectedEventIds((current) => {
+      if (current.includes(eventId)) {
+        return current.filter((id) => id !== eventId)
+      }
+
+      // Allow a maximum of two selected events.
+      if (current.length >= 2) {
+        return current
+      }
+
+      return [...current, eventId]
+    })
+  }
+
+  const handleSort = (column: SortColumn) => {
+    if (sortColumn === column) {
+      if (sortDirection === 'asc') {
+        setSortDirection('desc')
+      } else {
+        setSortColumn(null)
+        setSortDirection('asc')
+      }
+    } else {
+      setSortColumn(column)
+      setSortDirection('asc')
+    }
+  }
+
   const analytics = useMemo(() => {
-    const eventMetrics = events.map((event) => {
-      const counts = getEventCounts(event)
+    const filteredEvents =
+      statusFilter === 'All Events'
+        ? events
+        : events.filter((event) => event.status.toLowerCase() === statusFilter.toLowerCase())
+
+    const eventMetrics = filteredEvents.map((event) => {
+      const eventData = analyticsData.find((data) => data.eventId === event.id)
+
+      const eventWithData: Event = {
+        ...event,
+        attendees: eventData?.attendees ?? [],
+        registrations: eventData?.registrations ?? [],
+      }
+
+      const counts = getEventCounts(eventWithData)
       const fee = Math.max(0, event.admissionPrice ?? 0)
       const capacity = event.maxGuests
 
@@ -106,7 +187,7 @@ export default function EventAnalytics({
       const maximumRevenue = capacity === null ? null : fee * Math.max(0, capacity)
 
       return {
-        event,
+        event: eventWithData,
         ...counts,
         fee,
         capacity,
@@ -216,7 +297,8 @@ export default function EventAnalytics({
     const totalSourceCheckIns = sourceTotals.reduce((total, source) => total + source.checkIns, 0)
 
     const attendanceEvents = [...eventMetrics]
-      .sort((a, b) => b.registrationCount - a.registrationCount)
+      .filter((metric) => metric.acceptedCount > 0 && metric.checkInCount > 0)
+      .sort((a, b) => b.acceptedCount - a.acceptedCount)
       .slice(0, 8)
 
     const financialEvents = [...eventMetrics]
@@ -227,10 +309,7 @@ export default function EventAnalytics({
       .sort((a, b) => b.expectedRevenue - a.expectedRevenue)
       .slice(0, 8)
 
-    const attendanceDataAvailable = eventMetrics.some(
-      (metric) =>
-        metric.event.registrations !== undefined || (metric.event.attendees?.length ?? 0) > 0,
-    )
+    const attendanceDataAvailable = attendanceEvents.length > 0
 
     const promotionalDataAvailable = eventMetrics.some(
       (metric) =>
@@ -261,11 +340,99 @@ export default function EventAnalytics({
       attendanceDataAvailable,
       promotionalDataAvailable,
     }
-  }, [events])
+  }, [events, analyticsData, statusFilter])
+
+  const sortedEventMetrics = useMemo(() => {
+    if (!sortColumn) {
+      return analytics.eventMetrics
+    }
+
+    return [...analytics.eventMetrics].sort((a, b) => {
+      const actualRevenueA = a.actualRevenue ?? -1
+      const actualRevenueB = b.actualRevenue ?? -1
+
+      const costA = a.cost ?? -1
+      const costB = b.cost ?? -1
+
+      const profitA =
+        a.actualRevenue != null || a.cost != null ? (a.actualRevenue ?? 0) - (a.cost ?? 0) : -1
+
+      const profitB =
+        b.actualRevenue != null || b.cost != null ? (b.actualRevenue ?? 0) - (b.cost ?? 0) : -1
+
+      const values: Record<SortColumn, string | number> = {
+        title: a.event.title.toLowerCase(),
+        status: a.event.status.toLowerCase(),
+        registrationCount: a.registrationCount,
+        checkInCount: a.checkInCount,
+        attendance: getPercentage(a.checkInCount, a.acceptedCount),
+        expectedRevenue: a.expectedRevenue,
+        maximumRevenue: a.maximumRevenue ?? -1,
+        actualRevenue: actualRevenueA,
+        cost: costA,
+        profitLoss: profitA,
+      }
+
+      const valuesB: Record<SortColumn, string | number> = {
+        title: b.event.title.toLowerCase(),
+        status: b.event.status.toLowerCase(),
+        registrationCount: b.registrationCount,
+        checkInCount: b.checkInCount,
+        attendance: getPercentage(b.checkInCount, b.acceptedCount),
+        expectedRevenue: b.expectedRevenue,
+        maximumRevenue: b.maximumRevenue ?? -1,
+        actualRevenue: actualRevenueB,
+        cost: costB,
+        profitLoss: profitB,
+      }
+
+      const valueA = values[sortColumn]
+      const valueB = valuesB[sortColumn]
+
+      const comparison =
+        typeof valueA === 'string' && typeof valueB === 'string'
+          ? valueA.localeCompare(valueB)
+          : Number(valueA) - Number(valueB)
+
+      return sortDirection === 'desc' ? -comparison : comparison
+    })
+  }, [analytics.eventMetrics, sortColumn, sortDirection])
+
+  const selectedEventMetrics = analytics.eventMetrics.filter((metric) =>
+    selectedEventIds.includes(metric.event.id),
+  )
+
+  const canCompareEvents = selectedEventMetrics.length === 2
+
+  const SortableHeader = ({
+    column,
+    children,
+  }: {
+    column: SortColumn
+    children: React.ReactNode
+  }) => {
+    const isActive = sortColumn === column
+
+    return (
+      <button
+        type="button"
+        onClick={() => handleSort(column)}
+        className="inline-flex items-center gap-1 whitespace-nowrap font-semibold text-slate-500 transition hover:text-indigo-600"
+        aria-label={`Sort by ${children}`}
+        aria-sort={isActive ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}
+      >
+        {children}
+
+        <span className="text-indigo-600">
+          {isActive ? (sortDirection === 'asc' ? '↑' : '↓') : '↕'}
+        </span>
+      </button>
+    )
+  }
 
   const maxAttendance = Math.max(
     1,
-    ...analytics.attendanceEvents.map((event) => event.registrationCount),
+    ...analytics.attendanceEvents.map((event) => event.acceptedCount),
   )
 
   const maxFinancial = Math.max(
@@ -333,6 +500,50 @@ export default function EventAnalytics({
     )
   }
 
+  if (analytics.eventMetrics.length === 0) {
+    return (
+      <div className="space-y-6">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900">Event Analytics</h1>
+          <p className="mt-1 text-sm text-slate-500">
+            An overview of attendance, finances, and promotional performance.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-white p-2 shadow-sm">
+          {(['All Events', 'Upcoming', 'Ongoing', 'Past'] as EventStatusFilter[]).map((status) => (
+            <button
+              key={status}
+              type="button"
+              onClick={() => {
+                setStatusFilter(status)
+                setSelectedEventIds([])
+                setShowCompareModal(false)
+              }}
+              className={`rounded-lg px-4 py-2 text-sm font-semibold ${
+                statusFilter === status
+                  ? 'bg-indigo-600 text-white'
+                  : 'text-slate-600 hover:bg-indigo-50'
+              }`}
+            >
+              {status}
+            </button>
+          ))}
+        </div>
+
+        <div className="rounded-2xl border border-dashed border-indigo-200 bg-white p-10 text-center">
+          <CalendarDays className="mx-auto mb-3 text-slate-300" size={38} />
+          <h2 className="font-semibold text-slate-700">
+            No {statusFilter === 'All Events' ? '' : statusFilter.toLowerCase() + ' '}events found
+          </h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Try selecting another event status to view your analytics.
+          </p>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="space-y-6">
       {/* Page heading */}
@@ -342,8 +553,32 @@ export default function EventAnalytics({
           An overview of attendance, finances, and promotional performance across your events.
         </p>
         <p className="mt-2 text-xs text-slate-400">
-          Analyzing {events.length} {events.length === 1 ? 'event' : 'events'}.
+          Analyzing {analytics.eventMetrics.length}{' '}
+          {analytics.eventMetrics.length === 1 ? 'event' : 'events'}.
         </p>
+      </div>
+
+      {/* Event Status Filters */}
+      <div className="flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-white p-2 shadow-sm">
+        {(['All Events', 'Upcoming', 'Ongoing', 'Past'] as EventStatusFilter[]).map((status) => (
+          <button
+            key={status}
+            type="button"
+            onClick={() => {
+              setStatusFilter(status)
+              setSelectedEventIds([])
+              setShowCompareModal(false)
+            }}
+            className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${
+              statusFilter === status
+                ? 'bg-indigo-600 text-white shadow-sm'
+                : 'text-slate-600 hover:bg-indigo-50 hover:text-indigo-700'
+            }`}
+            aria-pressed={statusFilter === status}
+          >
+            {status}
+          </button>
+        ))}
       </div>
 
       {/* Summary cards */}
@@ -420,7 +655,7 @@ export default function EventAnalytics({
             <div className="mb-5 flex flex-wrap gap-4 text-xs font-medium text-slate-600">
               <span className="flex items-center gap-2">
                 <span className="size-3 rounded-sm bg-indigo-500" />
-                Registrations
+                Accepted Attendees
               </span>
               <span className="flex items-center gap-2">
                 <span className="size-3 rounded-sm bg-emerald-500" />
@@ -429,7 +664,11 @@ export default function EventAnalytics({
             </div>
 
             {analytics.attendanceEvents.length > 0 ? (
-              <div className="space-y-5">
+              <div
+                className={`space-y-5 ${
+                  analytics.attendanceEvents.length > 5 ? 'max-h-[600px] overflow-y-auto pr-3' : ''
+                }`}
+              >
                 {analytics.attendanceEvents.map((metric) => (
                   <div key={metric.event.id}>
                     <div className="mb-2 flex items-center justify-between gap-3">
@@ -442,20 +681,22 @@ export default function EventAnalytics({
                     </div>
 
                     <div className="space-y-2">
+                      {/* Accepted Attendees */}
                       <div className="flex items-center gap-3">
                         <div className="h-3 flex-1 overflow-hidden rounded-full bg-slate-100">
                           <div
                             className="h-full rounded-full bg-indigo-500"
                             style={{
-                              width: `${(metric.registrationCount / maxAttendance) * 100}%`,
+                              width: `${(metric.acceptedCount / maxAttendance) * 100}%`,
                             }}
                           />
                         </div>
                         <span className="w-10 text-right text-xs tabular-nums text-slate-600">
-                          {metric.registrationCount}
+                          {metric.acceptedCount}
                         </span>
                       </div>
 
+                      {/* Check-ins */}
                       <div className="flex items-center gap-3">
                         <div className="h-3 flex-1 overflow-hidden rounded-full bg-slate-100">
                           <div
@@ -567,7 +808,11 @@ export default function EventAnalytics({
               </span>
             </div>
 
-            <div className="space-y-5">
+            <div
+              className={`space-y-5 ${
+                analytics.financialEvents.length > 5 ? 'max-h-[600px] overflow-y-auto pr-3' : ''
+              }`}
+            >
               {analytics.financialEvents.map((metric) => (
                 <div key={metric.event.id}>
                   <p className="mb-2 truncate text-sm font-semibold text-slate-800">
@@ -749,111 +994,531 @@ export default function EventAnalytics({
 
       {/* Event-by-event performance */}
       <section className="overflow-hidden rounded-2xl border border-indigo-100 bg-white shadow-sm">
-        <div className="border-b border-slate-100 p-5 sm:p-6">
-          <div className="flex items-center gap-2">
-            <BarChart3 className="text-indigo-600" size={21} />
-            <h2 className="text-lg font-bold text-slate-900">Event Performance</h2>
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 p-5 sm:p-6">
+          <div>
+            <div className="flex items-center gap-2">
+              <BarChart3 className="text-indigo-600" size={21} />
+              <h2 className="text-lg font-bold text-slate-900">Event Performance</h2>
+            </div>
+
+            <p className="mt-1 text-sm text-slate-500">
+              Select up to two events to compare their performance.
+            </p>
+
+            <p className="mt-2 text-xs font-medium text-indigo-600">
+              {selectedEventIds.length} of 2 events selected
+            </p>
           </div>
-          <p className="mt-1 text-sm text-slate-500">
-            A side-by-side summary of your individual events.
-          </p>
+
+          <button
+            type="button"
+            onClick={() => setShowCompareModal(true)}
+            disabled={!canCompareEvents}
+            className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400 disabled:shadow-none"
+          >
+            <BarChart3 size={16} />
+            Compare Events
+          </button>
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[750px] text-left text-sm">
-            <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-              <tr>
-                <th className="px-5 py-4 font-semibold">Event</th>
-                <th className="px-5 py-4 font-semibold">Registrations</th>
-                <th className="px-5 py-4 font-semibold">Check-ins</th>
-                <th className="px-5 py-4 font-semibold">Attendance</th>
-                <th className="px-5 py-4 font-semibold">Expected Revenue</th>
-                <th className="px-5 py-4 font-semibold">Max Revenue</th>
-                <th className="px-5 py-4 font-semibold">Actual Revenue</th>
-                <th className="px-5 py-4 font-semibold">Cost</th>
-                <th className="px-5 py-4 font-semibold">Profit / Loss</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {analytics.eventMetrics.map((metric) => {
-                const actualRevenue = metric.actualRevenue
-                const cost = metric.cost
+          <div
+            className={`${
+              sortedEventMetrics.length > 10 ? 'max-h-[600px] overflow-y-auto' : ''
+            } overflow-x-auto rounded-xl border border-slate-200`}
+          >
+            <table className="w-full min-w-[750px] text-left text-sm">
+              <thead className="bg-slate-50 text-xs uppercase text-slate-500 sticky top-0 z-10">
+                <tr>
+                  <th className="px-5 py-4">
+                    <SortableHeader column="title">Event</SortableHeader>
+                  </th>
 
-                // Only calculate profit/loss when at least one value is recorded.
-                const hasFinancialData = actualRevenue != null || cost != null
+                  <th className="px-5 py-4">
+                    <SortableHeader column="registrationCount">Registrations</SortableHeader>
+                  </th>
 
-                const profitLoss = (actualRevenue ?? 0) - (cost ?? 0)
+                  <th className="px-5 py-4">
+                    <SortableHeader column="checkInCount">Check-ins</SortableHeader>
+                  </th>
 
-                return (
-                  <tr key={metric.event.id} className="hover:bg-slate-50">
-                    {/* Event */}
-                    <td className="px-5 py-4">
-                      <p className="font-semibold text-slate-800">{metric.event.title}</p>
-                      <p className="mt-1 text-xs text-slate-400">{metric.event.status}</p>
-                    </td>
+                  <th className="px-5 py-4">
+                    <SortableHeader column="attendance">Attendance</SortableHeader>
+                  </th>
 
-                    {/* Registrations */}
-                    <td className="px-5 py-4 tabular-nums text-slate-700">
-                      {analytics.attendanceDataAvailable ? metric.registrationCount : '—'}
-                    </td>
+                  <th className="px-5 py-4">
+                    <SortableHeader column="expectedRevenue">Expected Revenue</SortableHeader>
+                  </th>
 
-                    {/* Check-ins */}
-                    <td className="px-5 py-4 tabular-nums text-slate-700">
-                      {analytics.attendanceDataAvailable ? metric.checkInCount : '—'}
-                    </td>
+                  <th className="px-5 py-4">
+                    <SortableHeader column="maximumRevenue">Max Revenue</SortableHeader>
+                  </th>
 
-                    {/* Attendance */}
-                    <td className="px-5 py-4">
-                      {analytics.attendanceDataAvailable ? (
-                        <span className="font-semibold text-emerald-700">
-                          {getPercentage(metric.checkInCount, metric.acceptedCount)}%
-                        </span>
-                      ) : (
-                        '—'
-                      )}
-                    </td>
+                  <th className="px-5 py-4">
+                    <SortableHeader column="actualRevenue">Actual Revenue</SortableHeader>
+                  </th>
 
-                    {/* Expected Revenue */}
-                    <td className="px-5 py-4 font-semibold tabular-nums text-slate-800">
-                      {formatCurrency(metric.expectedRevenue)}
-                    </td>
+                  <th className="px-5 py-4">
+                    <SortableHeader column="cost">Cost</SortableHeader>
+                  </th>
 
-                    {/* Maximum Revenue */}
-                    <td className="px-5 py-4 tabular-nums text-slate-700">
-                      {metric.maximumRevenue !== null ? formatCurrency(metric.maximumRevenue) : '—'}
-                    </td>
+                  <th className="px-5 py-4">
+                    <SortableHeader column="profitLoss">Profit / Loss</SortableHeader>
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {sortedEventMetrics.map((metric) => {
+                  const actualRevenue = metric.actualRevenue
+                  const cost = metric.cost
 
-                    {/* Actual Revenue */}
-                    <td className="px-5 py-4 tabular-nums text-slate-700">
-                      {actualRevenue != null ? formatCurrency(actualRevenue) : '—'}
-                    </td>
+                  // Only calculate profit/loss when at least one value is recorded.
+                  const hasFinancialData = actualRevenue != null || cost != null
 
-                    {/* Cost */}
-                    <td className="px-5 py-4 tabular-nums text-slate-700">
-                      {cost != null ? formatCurrency(cost) : '—'}
-                    </td>
+                  const profitLoss = (actualRevenue ?? 0) - (cost ?? 0)
 
-                    {/* Profit / Loss */}
-                    <td className="px-5 py-4">
-                      {hasFinancialData ? (
-                        <span
-                          className={`font-bold tabular-nums ${
-                            profitLoss >= 0 ? 'text-emerald-700' : 'text-red-600'
-                          }`}
-                        >
-                          {formatCurrency(profitLoss)}
-                        </span>
-                      ) : (
-                        '—'
-                      )}
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
+                  return (
+                    <tr
+                      key={metric.event.id}
+                      onClick={() => toggleEventSelection(metric.event.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          toggleEventSelection(metric.event.id)
+                        }
+                      }}
+                      tabIndex={0}
+                      aria-selected={selectedEventIds.includes(metric.event.id)}
+                      className={`cursor-pointer transition ${
+                        selectedEventIds.includes(metric.event.id)
+                          ? 'bg-indigo-50 ring-1 ring-inset ring-indigo-300'
+                          : 'hover:bg-slate-50'
+                      }`}
+                    >
+                      {/* Event */}
+                      <td className="px-5 py-4">
+                        <div className="flex items-center gap-3">
+                          <span
+                            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border text-xs font-bold ${
+                              selectedEventIds.includes(metric.event.id)
+                                ? 'border-indigo-600 bg-indigo-600 text-white'
+                                : 'border-slate-300 bg-white text-transparent'
+                            }`}
+                            aria-hidden="true"
+                          >
+                            ✓
+                          </span>
+
+                          <div>
+                            <p
+                              className={`font-semibold ${
+                                selectedEventIds.includes(metric.event.id)
+                                  ? 'text-indigo-800'
+                                  : 'text-slate-800'
+                              }`}
+                            >
+                              {metric.event.title}
+                            </p>
+                            <p className="mt-1 text-xs text-slate-400">{metric.event.status}</p>
+                          </div>
+                        </div>
+                      </td>
+
+                      {/* Registrations */}
+                      <td className="px-5 py-4 tabular-nums text-slate-700">
+                        {analytics.attendanceDataAvailable ? metric.registrationCount : '—'}
+                      </td>
+
+                      {/* Check-ins */}
+                      <td className="px-5 py-4 tabular-nums text-slate-700">
+                        {analytics.attendanceDataAvailable ? metric.checkInCount : '—'}
+                      </td>
+
+                      {/* Attendance */}
+                      <td className="px-5 py-4">
+                        {analytics.attendanceDataAvailable ? (
+                          <span className="font-semibold text-emerald-700">
+                            {getPercentage(metric.checkInCount, metric.acceptedCount)}%
+                          </span>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+
+                      {/* Expected Revenue */}
+                      <td className="px-5 py-4 font-semibold tabular-nums text-slate-800">
+                        {formatCurrency(metric.expectedRevenue)}
+                      </td>
+
+                      {/* Maximum Revenue */}
+                      <td className="px-5 py-4 tabular-nums text-slate-700">
+                        {metric.maximumRevenue !== null
+                          ? formatCurrency(metric.maximumRevenue)
+                          : '—'}
+                      </td>
+
+                      {/* Actual Revenue */}
+                      <td className="px-5 py-4 tabular-nums text-slate-700">
+                        {actualRevenue != null ? formatCurrency(actualRevenue) : '—'}
+                      </td>
+
+                      {/* Cost */}
+                      <td className="px-5 py-4 tabular-nums text-slate-700">
+                        {cost != null ? formatCurrency(cost) : '—'}
+                      </td>
+
+                      {/* Profit / Loss */}
+                      <td className="px-5 py-4">
+                        {hasFinancialData ? (
+                          <span
+                            className={`font-bold tabular-nums ${
+                              profitLoss >= 0 ? 'text-emerald-700' : 'text-red-600'
+                            }`}
+                          >
+                            {formatCurrency(profitLoss)}
+                          </span>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       </section>
+      {showCompareModal && canCompareEvents && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) {
+              setShowCompareModal(false)
+            }
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="compare-events-title"
+            className="max-h-[90vh] w-full max-w-5xl overflow-y-auto rounded-2xl bg-white shadow-2xl"
+          >
+            {/* Modal header */}
+            <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 bg-white p-5 sm:p-6">
+              <div>
+                <h2 id="compare-events-title" className="text-xl font-bold text-slate-900">
+                  Compare Events
+                </h2>
+                <p className="mt-1 text-sm text-slate-500">
+                  Review attendance, financial, and promotional performance side-by-side.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowCompareModal(false)}
+                aria-label="Close comparison"
+                className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Comparison content */}
+            <div className="space-y-6 p-5 sm:p-6">
+              {/* Event names */}
+              <div className="grid grid-cols-2 gap-3 sm:gap-5">
+                {selectedEventMetrics.map((metric) => (
+                  <div
+                    key={metric.event.id}
+                    className="rounded-xl border border-indigo-100 bg-indigo-50 p-4"
+                  >
+                    <p className="text-xs font-semibold uppercase tracking-wide text-indigo-600">
+                      {metric.event.status}
+                    </p>
+                    <h3 className="mt-1 font-bold text-slate-900">{metric.event.title}</h3>
+                  </div>
+                ))}
+              </div>
+
+              {/* Attendance comparison */}
+              <section>
+                <h3 className="mb-3 text-base font-bold text-slate-900">Attendance Performance</h3>
+
+                <div className="overflow-x-auto rounded-xl border border-slate-200">
+                  <table className="w-full min-w-[480px] text-sm">
+                    <thead className="bg-slate-50">
+                      <tr>
+                        <th className="px-4 py-3 text-left font-semibold text-slate-600">Metric</th>
+                        {selectedEventMetrics.map((metric) => (
+                          <th
+                            key={metric.event.id}
+                            className="px-4 py-3 text-right font-semibold text-slate-600"
+                          >
+                            {metric.event.title}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {[
+                        {
+                          label: 'All Attendees',
+                          value: (metric: (typeof selectedEventMetrics)[number]) =>
+                            metric.event.attendees?.length ?? 0,
+                        },
+                        {
+                          label: 'Accepted Attendees',
+                          value: (metric: (typeof selectedEventMetrics)[number]) =>
+                            metric.acceptedCount,
+                        },
+                        {
+                          label: 'Pending Attendees',
+                          value: (metric: (typeof selectedEventMetrics)[number]) =>
+                            metric.pendingCount,
+                        },
+                        {
+                          label: 'Declined Attendees',
+                          value: (metric: (typeof selectedEventMetrics)[number]) =>
+                            metric.declinedCount,
+                        },
+                        {
+                          label: 'Checked-In Attendees',
+                          value: (metric: (typeof selectedEventMetrics)[number]) =>
+                            metric.checkInCount,
+                        },
+                        {
+                          label: 'Accepted / All Attendees',
+                          value: (metric: (typeof selectedEventMetrics)[number]) =>
+                            `${getPercentage(
+                              metric.acceptedCount,
+                              metric.event.attendees?.length ?? 0,
+                            )}%`,
+                        },
+                        {
+                          label: 'All Attendees / Capacity',
+                          value: (metric: (typeof selectedEventMetrics)[number]) =>
+                            `${getPercentage(
+                              metric.event.attendees?.length ?? 0,
+                              metric.capacity ?? 0,
+                            )}%`,
+                        },
+                        {
+                          label: 'Accepted / Capacity',
+                          value: (metric: (typeof selectedEventMetrics)[number]) =>
+                            `${getPercentage(metric.acceptedCount, metric.capacity ?? 0)}%`,
+                        },
+                        {
+                          label: 'Checked In / Capacity',
+                          value: (metric: (typeof selectedEventMetrics)[number]) =>
+                            `${getPercentage(metric.checkInCount, metric.capacity ?? 0)}%`,
+                        },
+                      ].map((item) => (
+                        <tr key={item.label}>
+                          <td className="px-4 py-3 font-medium text-slate-700">{item.label}</td>
+                          {selectedEventMetrics.map((metric) => (
+                            <td
+                              key={metric.event.id}
+                              className="px-4 py-3 text-right font-semibold tabular-nums text-slate-900"
+                            >
+                              {item.value(metric)}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              {/* Financial comparison */}
+              <section>
+                <h3 className="mb-3 text-base font-bold text-slate-900">Financial Performance</h3>
+
+                <div className="overflow-x-auto rounded-xl border border-slate-200">
+                  <table className="w-full min-w-[480px] text-sm">
+                    <thead className="bg-slate-50">
+                      <tr>
+                        <th className="px-4 py-3 text-left font-semibold text-slate-600">Metric</th>
+                        {selectedEventMetrics.map((metric) => (
+                          <th
+                            key={metric.event.id}
+                            className="px-4 py-3 text-right font-semibold text-slate-600"
+                          >
+                            {metric.event.title}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {[
+                        {
+                          label: 'Admission Fee',
+                          value: (metric: (typeof selectedEventMetrics)[number]) =>
+                            formatCurrency(metric.fee),
+                        },
+                        {
+                          label: 'Expected Revenue',
+                          value: (metric: (typeof selectedEventMetrics)[number]) =>
+                            formatCurrency(metric.expectedRevenue),
+                        },
+                        {
+                          label: 'Maximum Revenue',
+                          value: (metric: (typeof selectedEventMetrics)[number]) =>
+                            metric.maximumRevenue == null
+                              ? 'Not set'
+                              : formatCurrency(metric.maximumRevenue),
+                        },
+                        {
+                          label: 'Actual Revenue',
+                          value: (metric: (typeof selectedEventMetrics)[number]) =>
+                            metric.actualRevenue == null
+                              ? 'Not entered'
+                              : formatCurrency(metric.actualRevenue),
+                        },
+                        {
+                          label: 'Event Cost',
+                          value: (metric: (typeof selectedEventMetrics)[number]) =>
+                            metric.cost == null ? 'Not entered' : formatCurrency(metric.cost),
+                        },
+                        {
+                          label: 'Profit / Loss',
+                          value: (metric: (typeof selectedEventMetrics)[number]) =>
+                            metric.actualRevenue == null && metric.cost == null
+                              ? 'Not available'
+                              : formatCurrency((metric.actualRevenue ?? 0) - (metric.cost ?? 0)),
+                        },
+                      ].map((item) => (
+                        <tr key={item.label}>
+                          <td className="px-4 py-3 font-medium text-slate-700">{item.label}</td>
+                          {selectedEventMetrics.map((metric) => (
+                            <td
+                              key={metric.event.id}
+                              className="px-4 py-3 text-right font-semibold tabular-nums text-slate-900"
+                            >
+                              {item.value(metric)}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              {/* Promotional source comparison */}
+              <section>
+                <h3 className="mb-3 text-base font-bold text-slate-900">
+                  Promotional Source Performance
+                </h3>
+
+                <div className="overflow-x-auto rounded-xl border border-slate-200">
+                  <table className="w-full min-w-[480px] text-sm">
+                    <thead className="bg-slate-50">
+                      <tr>
+                        <th className="px-4 py-3 text-left font-semibold text-slate-600">Source</th>
+                        {selectedEventMetrics.map((metric) => (
+                          <th
+                            key={metric.event.id}
+                            className="px-4 py-3 text-right font-semibold text-slate-600"
+                          >
+                            {metric.event.title}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {referralSources.map((source) => (
+                        <tr key={source.name}>
+                          <td className="px-4 py-3 font-medium text-slate-700">{source.name}</td>
+
+                          {selectedEventMetrics.map((metric) => {
+                            const sourceAttendees = (
+                              (metric.event.attendees ?? []) as AttendeeWithReferral[]
+                            ).filter(
+                              (attendee) => getSource(attendee.referralSource) === source.name,
+                            )
+
+                            const sourceCheckIns = sourceAttendees.filter(
+                              (attendee) =>
+                                attendee.status === 'Accepted' && Boolean(attendee.checkedInAt),
+                            ).length
+
+                            return (
+                              <td
+                                key={metric.event.id}
+                                className="px-4 py-3 text-right tabular-nums text-slate-700"
+                              >
+                                <span className="font-semibold text-slate-900">
+                                  {sourceAttendees.length}
+                                </span>
+                                <span className="text-slate-400"> registrations</span>
+                                <span className="block text-xs text-emerald-700">
+                                  {sourceCheckIns} check-ins
+                                </span>
+                              </td>
+                            )
+                          })}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              {/* Other referral details */}
+              <div className="grid grid-cols-2 gap-3 sm:gap-5">
+                {selectedEventMetrics.map((metric) => {
+                  const otherDetails = Array.from(
+                    new Set(
+                      ((metric.event.attendees ?? []) as AttendeeWithReferral[])
+                        .filter((attendee) => getSource(attendee.referralSource) === 'Other')
+                        .map((attendee) => attendee.referralOther?.trim())
+                        .filter((detail): detail is string => Boolean(detail)),
+                    ),
+                  )
+
+                  return (
+                    <div key={metric.event.id} className="rounded-xl border border-slate-200 p-4">
+                      <p className="text-sm font-semibold text-slate-700">
+                        {metric.event.title}: Other sources
+                      </p>
+                      <p className="mt-2 text-sm text-slate-500">
+                        {otherDetails.length > 0
+                          ? otherDetails.join(' · ')
+                          : 'No additional source details'}
+                      </p>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+
+            {/* Modal footer */}
+            <div className="flex flex-wrap justify-between gap-3 border-t border-slate-200 bg-slate-50 p-5 sm:px-6">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedEventIds([])
+                  setShowCompareModal(false)
+                }}
+                className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-100"
+              >
+                Clear Selection
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowCompareModal(false)}
+                className="rounded-lg bg-indigo-600 px-5 py-2 text-sm font-semibold text-white transition hover:bg-indigo-700"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
