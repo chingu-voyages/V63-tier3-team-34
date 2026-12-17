@@ -26,7 +26,7 @@ import EventAnalytics from './EventAnalytics'
 import type { EventData, InvitedGuest } from './CreateEvent'
 import EventDetails, { EventDetailsSkeleton } from './EventDetails'
 import EmailTemplates from './EmailTemplates'
-import type { Event } from '../../types/event'
+import type { Event, Attendee, Registration } from '../../types/event'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { useAuth, type User } from '@/lib/auth'
 import {
@@ -37,12 +37,13 @@ import {
   fetchAttendingEvents,
   fetchMyEvents,
   toDashboardEvent,
+  fetchEventRegistrations,
   type ApiEventStatus,
   type EventList,
   type EventListQuery,
   updateEvent,
 } from '@/lib/events'
-import { inviteGuests } from '@/lib/invitations'
+import { inviteGuests, fetchEventInvitations } from '@/lib/invitations'
 import { toEventForm, toEventInput } from './eventForm'
 import { discardEventDraft, readEventDraft } from './eventDraft'
 import DashboardBanner from './DashboardBanner'
@@ -147,6 +148,13 @@ export default function EventsDashboard({ account }: { account: User }) {
   const [analyticsLoading, setAnalyticsLoading] = useState(false)
   const [analyticsError, setAnalyticsError] = useState(false)
   const [analyticsRetry, setAnalyticsRetry] = useState(0)
+  const [analyticsEventData, setAnalyticsEventData] = useState<
+    {
+      eventId: string
+      attendees: Attendee[]
+      registrations: Registration[]
+    }[]
+  >([])
   useEffect(() => {
     if (!draft) return
     if (selection === 'Create Event') draftShown.current = true
@@ -245,16 +253,15 @@ export default function EventsDashboard({ account }: { account: User }) {
       try {
         const pageSize = 100
 
-        // Fetch the first page
+        // Fetch the first page of hosted events.
         const firstPage = await fetchMyEvents({
           page: 1,
           pageSize,
         })
 
-        // Determine how many pages exist
+        // Fetch any remaining pages.
         const totalPages = firstPage.pagination.totalPages
 
-        // Fetch all remaining pages
         const remainingPages = await Promise.all(
           Array.from({ length: Math.max(0, totalPages - 1) }, (_, index) =>
             fetchMyEvents({
@@ -264,17 +271,56 @@ export default function EventsDashboard({ account }: { account: User }) {
           ),
         )
 
-        // Combine all events into one array
+        // Combine and convert all events.
         const allApiEvents = [...firstPage.events, ...remainingPages.flatMap((page) => page.events)]
 
-        // Convert API events into your frontend Event type
         const convertedEvents = allApiEvents.map((event) => toDashboardEvent(event))
 
+        if (cancelled) return
+
+        setAnalyticsEvents(convertedEvents)
+
+        // Fetch invitations and registrations for each event.
+        const eventData = await Promise.all(
+          convertedEvents.map(async (event) => {
+            const [invitations, registrations] = await Promise.all([
+              fetchEventInvitations(event.id),
+              event.isPublic === false ? Promise.resolve([]) : fetchEventRegistrations(event.id),
+            ])
+
+            const attendees: Attendee[] = invitations.map((invitation) => ({
+              id: invitation.id,
+              firstName: invitation.firstName ?? '',
+              lastName: invitation.lastName ?? '',
+              email: invitation.email,
+              phone: invitation.phone,
+              status:
+                invitation.status === 'accepted'
+                  ? 'Accepted'
+                  : invitation.status === 'declined'
+                    ? 'Declined'
+                    : 'Pending',
+              checkedInAt: invitation.checkedInAt ?? null,
+              token: invitation.token,
+              hasAccount: invitation.userId !== null,
+              avatarUrl: invitation.avatarUrl ?? null,
+              isYou: false,
+              emailMissing: false,
+            }))
+
+            return {
+              eventId: event.id,
+              attendees,
+              registrations,
+            }
+          }),
+        )
+
         if (!cancelled) {
-          setAnalyticsEvents(convertedEvents)
+          setAnalyticsEventData(eventData)
         }
       } catch (error) {
-        console.error('Failed to load analytics events:', error)
+        console.error('Failed to load analytics data:', error)
 
         if (!cancelled) {
           setAnalyticsError(true)
@@ -889,9 +935,10 @@ export default function EventsDashboard({ account }: { account: User }) {
         {selection === 'Analytics' && (
           <EventAnalytics
             events={analyticsEvents}
+            analyticsData={analyticsEventData}
             loading={analyticsLoading}
             error={analyticsError}
-            onRetry={() => setAnalyticsRetry((prev) => prev + 1)}
+            onRetry={() => setAnalyticsRetry((value) => value + 1)}
           />
         )}
 
