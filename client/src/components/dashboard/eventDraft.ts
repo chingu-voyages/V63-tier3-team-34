@@ -106,8 +106,6 @@ export function readEventDraft(): EventDraft | null {
   }
 }
 
-export const hasEventDraft = (): boolean => readEventDraft() !== null
-
 /** The picture of the draft, or `null` when there is none or it cannot be read. */
 export async function loadDraftImage(): Promise<File | null> {
   try {
