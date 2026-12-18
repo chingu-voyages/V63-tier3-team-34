@@ -33,6 +33,7 @@ If you are an AI assistant reading this: treat it as the complete API. Do not us
 | `GET`    | `/api/events/:id/registrations/me`               | The user's own registration               | `200` + registration or `null` |
 | `GET`    | `/api/events/:id/registrations`                  | List an event's registrations (host only) | `200` + registrations          |
 | `PATCH`  | `/api/events/:id/registrations/:registrationId`  | Accept or decline one (host only)         | `200` + registration           |
+| `POST`   | `/api/events/:id/insights`                       | Have AI analyze an event (host only)      | `200` + insights               |
 | `POST`   | `/api/events/:id/invitations`                    | Invite guests (host only)                 | `201` + invitations            |
 | `GET`    | `/api/events/:id/invitations`                    | List an event's guests (host only)        | `200` + invitations            |
 | `PUT`    | `/api/events/:id/invitations/me`                 | The host attends their own event          | `200` + invitation             |
@@ -828,6 +829,47 @@ Response `200`: the registration object with its new `status`.
 
 Errors: `401` if nobody is logged in, `400` if an id is not a UUID or `status` is invalid, `404` if the event does not exist or has no registration with that id, `403` if the logged-in user is not the host, `409` if the registration was already reviewed or the event is full.
 
+### `POST /api/events/:id/insights`
+
+Has AI (DeepSeek) say how an event is doing and what the host could do about it: the "AI Event Insights" of the Analytics tab. **Host only.** No request body. Nothing is saved, and asking again gives a new answer. It takes a few seconds: show a spinner.
+
+The AI is given everything the server knows about the event: the event itself (title, description, type, place, times, capacity, price, cost, actual revenue, whether it is public and takes registrations), every guest (status, and when they were added, emailed, answered and checked in), every registration (status, when it came in, and where the person heard of the event), and the figures worked out from those. It is given **no** names, email addresses or phone numbers of the host or the guests. Of a guest list or a list of registrations longer than 200, the newest 200 are spelled out; the totals count them all.
+
+Response `200`:
+
+```json
+{
+  "summary": "67 of 150 spots are taken two weeks before the event, and 15 registrations wait for an answer.",
+  "insights": [
+    {
+      "title": "Open registrations need a decision",
+      "observation": "15 registrations are still open, the oldest for over two weeks, and 83 spots are free.",
+      "recommendation": "Review the open registrations now, starting with the oldest.",
+      "priority": "high"
+    }
+  ]
+}
+```
+
+```ts
+export interface EventInsights {
+  summary: string
+  insights: EventInsight[] // 0 to 5, the most important first
+}
+
+export interface EventInsight {
+  title: string
+  observation: string
+  recommendation: string
+  priority: 'high' | 'medium' | 'low'
+}
+```
+
+- Every text is plain text in English, never Markdown or HTML.
+- A host can ask 20 times an hour, over all their events.
+
+Errors: `401` if nobody is logged in, `400` if the id is not a UUID, `404` if the event does not exist, `403` if the logged-in user is not the host, `429` if the host has reached the limit, `502` if the AI failed or gave an answer that could not be read, `503` if the server has no AI provider (no `DEEPSEEK_API_KEY`). Show the `error` text to the user.
+
 ### `POST /api/events/:id/invitations`
 
 Invites guests to an event and emails each new guest their link. **Host only.** The response comes once the emails have been handed to the mail provider, so it can take a few seconds.
@@ -1413,8 +1455,9 @@ Update this file whenever an endpoint or a validation rule changes. The source o
 - Which routes need a login: the ones with `requireAuth` (`src/middleware/require-auth.ts`)
 - Registrations: their routes are in `src/routes/events.ts`, next to the events'
 - Input validation: `src/schemas/events-schema.ts`, `src/schemas/invitations-schema.ts`, `src/schemas/registrations-schema.ts`, `src/schemas/email-templates-schema.ts`, `src/schemas/auth-schema.ts`
-- Business rules: `src/services/events-service.ts`, `src/services/invitations-service.ts`, `src/services/registrations-service.ts`, `src/services/email-templates-service.ts`, `src/services/auth-service.ts`, `src/services/uploads-service.ts`
+- Business rules: `src/services/events-service.ts`, `src/services/invitations-service.ts`, `src/services/registrations-service.ts`, `src/services/email-templates-service.ts`, `src/services/event-insights-service.ts`, `src/services/auth-service.ts`, `src/services/uploads-service.ts`
 - Writing a message with AI: what the model is told in `src/ai/invitation-message.ts`, how it is asked in `src/ai/index.ts`
+- AI insights of an event: what the model is given in `src/services/event-insights-data-service.ts`, what it is told and how its answer is read in `src/ai/event-insights.ts`
 - Invitation emails: what they say in `src/mail/invitation-email.ts`, the hosts' own templates in `src/mail/email-template.ts` and `src/mail/markdown.ts`, how they are sent in `src/mail/index.ts`
 - Uploaded images: which files are accepted in `src/storage/image-type.ts`, where they are kept in `src/storage/index.ts`
 - GitHub and Google specifics: `src/auth/oauth-providers.ts`

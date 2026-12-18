@@ -130,7 +130,7 @@ flowchart LR
 
     Server --> DB[("PostgreSQL 17\n(Docker / Cloud SQL)")]
     Server --> GCS["Google Cloud Storage\n(Event Images)"]
-    Server --> DeepSeek["DeepSeek API\n(Write with AI)"]
+    Server --> DeepSeek["DeepSeek API\n(Write with AI, Event Insights)"]
     Server --> Resend["Resend API\n(Invitation Emails)"]
     Server --> OAuth["GitHub & Google\nOAuth 2.0"]
 ```
@@ -350,7 +350,7 @@ Every core setting has sensible defaults so you can start coding immediately. Op
 | **Google OAuth**          | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | `server/.env` / root `.env`            | App runs; Google provider disabled                      |
 | **Location Autocomplete** | `VITE_GEOAPIFY_API_KEY`                    | `client/.env` / root `.env`            | App runs; location suggestions stay empty               |
 | **Invitation Emails**     | `RESEND_API_KEY`, `MAIL_FROM`              | `server/.env` / root `.env`            | Link logged on server & copyable from guest list        |
-| **Write with AI**         | `DEEPSEEK_API_KEY`                         | `server/.env` / root `.env`            | "Write with AI" button hidden                           |
+| **AI Writing & Insights** | `DEEPSEEK_API_KEY`                         | `server/.env` / root `.env`            | "Write with AI" button hidden; insights refused         |
 | **Event Images**          | `GCS_BUCKET`, `UPLOADS_DIR`                | `server/.env` / root `.env`            | Stored locally in `server/uploads` (`/api/uploads/...`) |
 | **Sample Data**           | `SEED_SAMPLE_DATA`                         | `server/.env` / root `.env`            | On in dev (20 sample events), off in prod               |
 
@@ -365,7 +365,7 @@ Every core setting has sensible defaults so you can start coding immediately. Op
 - **Login with Google:** Needs `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, in the same files as the GitHub values. `server/.env.example` says where to create the OAuth client and which redirect URI to add. The app only asks Google for the basic sign-in scopes (`openid`, `email`, `profile`), which need no verification of the app by Google. Each provider is switched on by its own pair of values.
 - **Location autocomplete:** The event form needs `VITE_GEOAPIFY_API_KEY` (a Geoapify key). Put it in `client/.env` for development (copy `client/.env.example`; Vite does not read `server/.env`) or in the root `.env` for the production images, which bake it in when they build. Without it everything else still runs; only the location suggestions stay empty.
 - **Invitation emails:** Inviting a guest emails them a personal link to answer the invitation, through Resend. That needs `RESEND_API_KEY` and `MAIL_FROM`, in the same files as the GitHub values; `server/.env.example` says where they come from. Without them, which is the default, nothing is emailed: the guest is still invited, the server's log has their link, and the host can copy it from the event's guest list.
-- **Writing with AI:** The **"Write with AI"** button of an email template asks DeepSeek to write the message. That needs `DEEPSEEK_API_KEY`, in the same files as the GitHub values. Without it, which is the default, the button is not shown and everything else works.
+- **Writing with AI:** The **"Write with AI"** button of an email template asks DeepSeek to write the message, and **"Generate AI Insights"** on an event's Analytics tab asks it to analyze the event. Both need `DEEPSEEK_API_KEY`, in the same files as the GitHub values. Without it, which is the default, the button is not shown, asking for insights shows an error, and everything else works. For insights the event's details, guest statuses and registrations go to DeepSeek, without names, email addresses or phone numbers.
 - **Event images:** An image a user uploads for an event is stored by the server, and the event keeps its address. With `GCS_BUCKET` set, the images go to that Google Cloud Storage bucket, which is what the deploy does (see [Deployment](#deployment)). Without it, which is the default everywhere else, they are files in `server/uploads` (`UPLOADS_DIR`) that the server serves itself at `/api/uploads/...`. That folder is not in git, and inside the production images (`make up`) it lasts only as long as the container.
 - **Sample data:** In development the server gives every user without events 20 sample events, at startup and at login. `SEED_SAMPLE_DATA=false` switches that off and `SEED_SAMPLE_DATA=true` switches it on for the production images; it goes in the same files as the GitHub values. See _"Sample data"_ in `server/AGENTS.md`.
 
@@ -431,7 +431,7 @@ Its settings are in the `env:` block at the top of `ci.yml`; none of them is a s
    | `<APP_NAME>-google-client-id`     | `GOOGLE_CLIENT_ID` of a Google OAuth client (type "Web application")                                   |
    | `<APP_NAME>-google-client-secret` | `GOOGLE_CLIENT_SECRET` of the same client                                                              |
    | `<APP_NAME>-resend-api-key`       | `RESEND_API_KEY`: an API key of the Resend account in which the domain of `MAIL_FROM` is verified      |
-   | `<APP_NAME>-deepseek-api-key`     | `DEEPSEEK_API_KEY`: a DeepSeek API key, for the "Write with AI" button of the email templates          |
+   | `<APP_NAME>-deepseek-api-key`     | `DEEPSEEK_API_KEY`: a DeepSeek API key, for "Write with AI" and the AI insights of an event            |
    | `<APP_NAME>-geoapify-api-key`     | `VITE_GEOAPIFY_API_KEY`                                                                                |
 
    The Cloud Run runtime service account (the project's default compute service account) needs **Secret Manager Secret Accessor** on all but the last, and **Cloud SQL Client** when Cloud SQL is used. All of them have to exist, or the server deploy fails.
