@@ -25,14 +25,11 @@ export const config = {
     // The sender, an address on a domain that is verified in Resend: invites@example.com
     from: process.env.MAIL_FROM ?? '',
   },
-  // The "write with AI" button of the email templates asks DeepSeek (ai/index.ts). Without a key
-  // the button is not offered.
+  // The "write with AI" button of the email templates and the AI insights of an event both ask
+  // DeepSeek (ai/index.ts). Without a key the button is not offered and insights are refused.
   ai: {
     deepseekApiKey: process.env.DEEPSEEK_API_KEY ?? '',
     deepseekModel: process.env.DEEPSEEK_MODEL || 'deepseek-chat',
-
-    geminiApiKey: process.env.GEMINI_API_KEY ?? '',
-    geminiModel: process.env.GEMINI_MODEL || 'gemini-3.8-flash',
   },
   // A provider with no client id/secret is switched off; the server still starts without them.
   oauth: {

@@ -97,7 +97,7 @@ export default function EventInsights({ eventId }: EventInsightsProps) {
             <p className="mt-3 font-semibold text-slate-800">Analyzing your event...</p>
 
             <p className="mt-1 text-sm text-slate-500">
-              Gemini is reviewing your event data and preparing recommendations.
+              The AI is reviewing your event data and preparing recommendations.
             </p>
           </div>
         )}
@@ -172,7 +172,7 @@ export default function EventInsights({ eventId }: EventInsightsProps) {
                 </div>
               ) : (
                 <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-500">
-                  Gemini did not return any recommendations. Try generating insights again.
+                  The AI did not return any recommendations. Try generating insights again.
                 </p>
               )}
             </div>

@@ -32,10 +32,24 @@ describe('the DeepSeek writer', () => {
       'Content-Type': 'application/json',
     })
     expect(init.signal).toBeInstanceOf(AbortSignal)
-    expect(JSON.parse(init.body as string)).toMatchObject({
+    expect(JSON.parse(init.body as string)).toEqual({
       model: 'deepseek-chat',
       messages,
+      max_tokens: 1500,
       stream: false,
+    })
+  })
+
+  it('asks for a JSON object, and a longer answer, when told to', async () => {
+    const fetchMock = stubFetch(
+      Response.json({ choices: [{ message: { role: 'assistant', content: '{"ok":true}' } }] }),
+    )
+    expect(await writer.write(messages, { json: true, maxTokens: 2000 })).toBe('{"ok":true}')
+
+    const [, init] = fetchMock.mock.calls[0]!
+    expect(JSON.parse(init.body as string)).toMatchObject({
+      max_tokens: 2000,
+      response_format: { type: 'json_object' },
     })
   })
 
