@@ -214,6 +214,7 @@ export default function EventDetails({
   // The invitations in the shape the list below works with.
   const attendees = (invitations ?? []).map((invitation) => ({
     id: invitation.id,
+    userId: invitation.userId ?? null,
     firstName: invitation.firstName ?? '',
     lastName: invitation.lastName ?? '',
     email: invitation.email,
@@ -1563,7 +1564,7 @@ export default function EventDetails({
             {activeTab === 'metrics' && isHost && (
               <div className="space-y-6">
                 {/* Existing Event Metrics */}
-                <EventMetrics event={event} attendees={attendees} />
+                <EventMetrics event={event} attendees={attendees} registrations={registrations} />
               </div>
             )}
             {/* Insights Tab */}

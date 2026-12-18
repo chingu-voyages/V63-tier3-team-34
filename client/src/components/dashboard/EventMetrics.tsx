@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { updateEvent } from '@/lib/events'
-import type { Attendee } from '../../types/event'
+import type { Attendee, Registration } from '../../types/event'
 import { Button } from '@/components/ui/button'
 
 interface EventMetricsProps {
@@ -12,14 +12,10 @@ interface EventMetricsProps {
     actualRevenue?: number | null
   }
   attendees: Attendee[]
+  registrations: Registration[]
 }
 
-type AttendeeWithReferral = Attendee & {
-  referralSource?: string
-  referralOther?: string
-}
-
-export default function EventMetrics({ event, attendees }: EventMetricsProps) {
+export default function EventMetrics({ event, attendees, registrations }: EventMetricsProps) {
   const [costInput, setCostInput] = useState('')
   const [actualRevenueInput, setActualRevenueInput] = useState('')
 
@@ -93,17 +89,24 @@ export default function EventMetrics({ event, attendees }: EventMetricsProps) {
   const expectedRevenue = fee * acceptedCount
 
   // Promotional source metrics, including Unknown and missing sources.
-  const attendeesWithReferral = attendees as AttendeeWithReferral[]
-
   const referralSources = ['Email', 'Social Media', 'Referral', 'Other', 'Unknown']
 
-  const getReferralSource = (source?: string) => {
-    return referralSources.includes(source ?? '') ? source! : 'Unknown'
-  }
+  const getReferralSource = (source: string) =>
+    referralSources.includes(source) ? source : 'Unknown'
 
   const referralSourceMetrics = referralSources.map((source) => {
-    const matchingAttendees = attendeesWithReferral.filter(
-      (attendee) => getReferralSource(attendee.referralSource) === source,
+    // Registrations contain the actual referral source.
+    const matchingRegistrations = registrations.filter(
+      (registration) => getReferralSource(registration.referralSource) === source,
+    )
+
+    // Match each registration to its attendee using userId.
+    const matchingUserIds = new Set(
+      matchingRegistrations.map((registration) => registration.userId),
+    )
+
+    const matchingAttendees = attendees.filter(
+      (attendee) => attendee.userId != null && matchingUserIds.has(attendee.userId),
     )
 
     const checkInCount = matchingAttendees.filter(
@@ -112,13 +115,13 @@ export default function EventMetrics({ event, attendees }: EventMetricsProps) {
 
     return {
       source,
-      registrations: matchingAttendees.length,
+      registrations: matchingRegistrations.length,
       checkIns: checkInCount,
-      attendanceRate: getPercentage(checkInCount, matchingAttendees.length),
+      attendanceRate: getPercentage(checkInCount, matchingRegistrations.length),
       otherDetails:
         source === 'Other'
-          ? matchingAttendees
-              .map((attendee) => attendee.referralOther?.trim())
+          ? matchingRegistrations
+              .map((registration) => registration.referralOther?.trim())
               .filter((detail): detail is string => Boolean(detail))
           : [],
     }
