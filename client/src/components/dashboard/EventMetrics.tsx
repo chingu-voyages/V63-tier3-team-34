@@ -95,23 +95,33 @@ export default function EventMetrics({ event, attendees, registrations }: EventM
     referralSources.includes(source) ? source : 'Unknown'
 
   const referralSourceMetrics = referralSources.map((source) => {
-    // Registrations contain the actual referral source.
+    // Get registrations belonging to this promotional source.
     const matchingRegistrations = registrations.filter(
       (registration) => getReferralSource(registration.referralSource) === source,
     )
 
-    // Match each registration to its attendee using userId.
+    // Get user IDs associated with these registrations.
     const matchingUserIds = new Set(
       matchingRegistrations.map((registration) => registration.userId),
     )
 
+    // Find attendees who match those registrations.
     const matchingAttendees = attendees.filter(
       (attendee) => attendee.userId != null && matchingUserIds.has(attendee.userId),
     )
 
-    const checkInCount = matchingAttendees.filter(
-      (attendee) => attendee.status === 'Accepted' && attendee.checkedInAt,
-    ).length
+    // Find attendees who have actually checked in.
+    const checkedInUserIds = matchingAttendees
+      .filter((attendee) => attendee.status === 'Accepted' && Boolean(attendee.checkedInAt))
+      .map((attendee) => attendee.userId!)
+
+    // Find registrations that have been accepted.
+    const acceptedRegistrationUserIds = matchingRegistrations
+      .filter((registration) => registration.status === 'accepted')
+      .map((registration) => registration.userId)
+
+    // Combine both groups without counting the same user twice.
+    const checkInCount = new Set([...checkedInUserIds, ...acceptedRegistrationUserIds]).size
 
     return {
       source,

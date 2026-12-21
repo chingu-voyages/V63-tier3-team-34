@@ -6,7 +6,6 @@ import {
   Calendar,
   ChartNoAxesCombined,
   Plus,
-  Settings,
   Users,
   // MapPin,
   // Clock,
@@ -73,8 +72,6 @@ const sidebarLinks: { page: SidebarPage; icon: ReactNode }[] = [
   { page: 'Create Event', icon: <Plus size={19} /> },
   { page: 'Email Templates', icon: <Mail size={19} /> },
   { page: 'Analytics', icon: <ChartNoAxesCombined size={19} /> },
-
-  { page: 'Settings', icon: <Settings size={19} /> },
 ]
 
 type EventFilter = 'All' | 'Upcoming' | 'Ongoing' | 'Past'
